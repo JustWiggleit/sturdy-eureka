@@ -193,6 +193,11 @@ img.facedown { filter: brightness(.95); }
   .mode-btns button { font-size: 16px; padding: 12px 20px; }
   /* portrait fixes: smaller stat captions; turn header on one line */
   .bcard .bstats, .hcard .bstats { font-size: 10px; }
+  /* 3D field redesign: standee keeps its shadow only — no lift on small screens */
+  .bcard.standee { transform: none; }
+  .hand-hud { gap: 6px; }
+  .palm-num { font-size: 20px; }
+  .staging-slot { height: calc(var(--card-w) * 1.3); }
   .topbtns { order: 2; }
   .turn-info { flex: 1 1 100%; order: 3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 }
@@ -331,6 +336,64 @@ img.facedown { filter: brightness(.95); }
 .pzone.me .field-label { color: var(--gold); }
 .pzone.foe .field-label { color: #ff9090; }
 .field-cards { display: flex; flex-direction: column; gap: 6px; }
+/* ---- 3D field redesign (first big update) ---- */
+/* arena: glowing violet/gold inset border + summoning-circle rings built
+   from CSS radial-gradients only (no assets) */
+.field.arena {
+  border-color: var(--violet);
+  box-shadow: inset 0 0 24px rgba(122,95,168,.28), inset 0 0 60px rgba(201,162,39,.08);
+  background:
+    radial-gradient(circle at 50% 55%, transparent 0 33%, rgba(201,162,39,.28) 33.5% 34.5%, transparent 35% 57%, rgba(122,95,168,.35) 57.5% 58.5%, transparent 59%),
+    radial-gradient(ellipse at center, rgba(122,95,168,.16) 0%, rgba(122,95,168,.05) 45%, transparent 70%),
+    #0e0e16;
+}
+/* staging row: five glowing empty slots between arena and hand HUD */
+.staging { margin-top: 10px; }
+.staging-label { font-size: 11px; letter-spacing: 4px; color: var(--dim); margin-bottom: 6px; }
+.staging-slots { display: flex; gap: var(--card-gap); }
+.staging-slot {
+  flex: 1; max-width: calc(var(--card-w) + 16px);
+  height: calc(var(--card-w) * 1.35);
+  border: 1px dashed #4a4a6a; border-radius: 8px;
+  background: rgba(122,95,168,.06);
+}
+body.dragging .pzone.me .staging-slot { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(201,162,39,.35); }
+body.dragging .pzone.me .staging-slot.drop-over {
+  border-color: #9fe870; box-shadow: 0 0 18px rgba(159,232,112,.5);
+  background: #12200f;
+}
+/* hand HUD: discard left, fanned hand centre, deck right */
+.hand-hud {
+  display: flex; align-items: flex-start; gap: 10px;
+  margin-top: 10px; padding-top: 8px; border-top: 1px dashed #3a3a4a;
+}
+.hand-hud .hand { border-top: none; margin-top: 0; padding-top: 0; flex: 1; justify-content: center; }
+.hand-hud .discardpile, .hand-hud .deckpile { flex-shrink: 0; margin-top: 6px; }
+.hand-hud .discardpile { margin-left: 0; }
+/* fanned hand cards: inline arc wrappers (rotation set inline per card) */
+.fan { display: inline-block; transform-origin: 50% 120%; }
+/* palm sanity display: glowing oval chip under the fanned cards, slightly
+   overlapping the bottom edge of the hand row */
+.palm {
+  width: max-content; margin: -10px auto 6px; position: relative; z-index: 5;
+  text-align: center; padding: 4px 22px 5px; border-radius: 999px;
+  background: radial-gradient(ellipse at center, #1c1430 0%, #0e0e16 75%);
+  border: 1px solid var(--violet);
+  box-shadow: 0 0 14px rgba(122,95,168,.6), inset 0 0 12px rgba(122,95,168,.25);
+}
+.palm-num {
+  display: block; font-size: 26px; line-height: 1.05; font-weight: bold; color: #a8d8ff;
+  text-shadow: 0 0 10px #5aa9e6, 0 0 22px rgba(90,169,230,.7);
+}
+.palm-label { display: block; font-size: 9px; letter-spacing: 3px; color: var(--dim); }
+/* standee: abominations on the board stand upright on the card — slight lift
+   plus a base shadow ellipse */
+.bcard.standee { transform: translateY(-4px); isolation: isolate; /* stacking context keeps the ::after shadow above the field bg, behind the card */ }
+.bcard.standee::after {
+  content: ''; position: absolute; left: 8%; right: 8%; bottom: -8px; height: 10px;
+  border-radius: 50%; z-index: -1;
+  background: radial-gradient(ellipse at center, rgba(0,0,0,.75), transparent 70%);
+}
 /* On narrow screens, allow field cards to wrap horizontally for better space use */
 @media (max-width: 480px) and (orientation: portrait) {
   .field-cards { flex-direction: row; flex-wrap: wrap; }

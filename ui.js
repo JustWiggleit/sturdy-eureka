@@ -484,16 +484,19 @@ function phaseBanner() {
 
 function playerZoneHTML(pi, isFoe) {
   var pl = S.players[pi];
+  var deckpileHTML = '<span class="deckpile" title="Deck: ' + pl.deck.length + ' cards"><img class="dpile-img" src="' + DATA.cardBack + '" alt="deck"><span class="dpile-count">' + pl.deck.length + '</span></span>';
+  var discardHTML = '<span class="discardpile" title="Discard pile: ' + pl.discard.length + ' cards"><span class="dpile-label">🗑</span><span class="dpile-count">' + pl.discard.length + '</span></span>';
   var h = '<div class="pzone' + (isFoe ? ' foe' : ' me') + '">';
+  // Foe keeps the full header (sanity span, deck + discard piles). The
+  // viewing player's header drops the sanity span and both piles — sanity
+  // moves to the palm chip under the hand, piles to the hand HUD ends.
   h += '<div class="phead"><b>' + esc(pl.name) + '</b>' +
-    ' <span class="sanity">◈ ' + pl.sanity + ' sanity</span>' +
-    ' <span class="deckpile" title="Deck: ' + pl.deck.length + ' cards"><img class="dpile-img" src="' + DATA.cardBack + '" alt="deck"><span class="dpile-count">' + pl.deck.length + '</span></span>' +
-    ' <span class="discardpile" title="Discard pile: ' + pl.discard.length + ' cards"><span class="dpile-label">🗑</span><span class="dpile-count">' + pl.discard.length + '</span></span>' +
+    (isFoe ? ' <span class="sanity">◈ ' + pl.sanity + ' sanity</span> ' + deckpileHTML + ' ' + discardHTML : '') +
     ' <span class="counts">Hand ' + (isFoe ? '🂠×' + pl.hand.length : pl.hand.length) + '</span>' +
     (pl.ritualsDone.length ? ' <span class="rituals">☽ ' + pl.ritualsDone.length + '/3</span>' : '') +
     (pl.shield ? ' <span class="shield">🛡' + pl.shield + '</span>' : '') + '</div>';
   // ---- the playing field: a distinct, labeled zone (interactive in every phase)
-  h += '<div class="field"><div class="field-label">' + (isFoe ? 'ENEMY FIELD' : 'YOUR FIELD') + '</div><div class="field-cards">';
+  h += '<div class="field arena"><div class="field-label">' + (isFoe ? 'ENEMY BATTLEFIELD' : 'MAIN BATTLEFIELD') + '</div><div class="field-cards">';
   // characters + their leashed abominations
   h += '<div class="chars">' + pl.chars.map(function (u) { return charHTML(u, isFoe); }).join('') + '</div>';
   // unassigned/feral abominations
@@ -509,13 +512,36 @@ function playerZoneHTML(pi, isFoe) {
     }).join('') + '<span class="trap-note">' + pl.traps.length + ' trap(s) set</span></div>';
   }
   h += '</div></div>'; // .field-cards, .field
+  // staging row (viewing player only): five empty slots between the arena
+  // and the hand. Dropping a hand card on a slot plays it to the field.
+  if (!isFoe) {
+    var slots = '';
+    for (var si = 0; si < 5; si++) slots += '<div class="staging-slot"></div>';
+    h += '<div class="staging"><div class="staging-label">STAGING</div><div class="staging-slots">' + slots + '</div></div>';
+  }
   // hand
   if (isFoe) {
     h += '<div class="hand foe-hand">' + pl.hand.map(function () {
       return '<img class="mini facedown" src="' + DATA.cardBack + '" alt="card back">';
     }).join('') + '</div>';
   } else {
-    h += '<div class="hand">' + pl.hand.map(handCardHTML).join('') + '</div>';
+    // fanned hand: slight arc, centre highest, edges lower — subtle so the
+    // quick-play ▶ buttons and stat lines stay usable. The .card3d elements
+    // inside each .fan wrapper are untouched.
+    var n = pl.hand.length;
+    var fan = pl.hand.map(function (uid, i) {
+      var t = n <= 1 ? 0 : (i / (n - 1)) * 2 - 1; // -1 (left edge) .. +1 (right edge)
+      var rot = (t * 8).toFixed(1);
+      var drop = (Math.abs(t) * 10).toFixed(1);
+      return '<span class="fan" style="transform: rotate(' + rot + 'deg) translateY(' + drop + 'px)">' + handCardHTML(uid) + '</span>';
+    }).join('');
+    // hand HUD: discard pile left, fanned hand centre, deck pile right.
+    // .discardpile / .deckpile keep their classes (dropTargetAt, animateDraw).
+    h += '<div class="hand-hud">' + discardHTML + '<div class="hand">' + fan + '</div>' + deckpileHTML + '</div>';
+    // palm sanity display: a glowing chip under the fanned cards, slightly
+    // overlapping the bottom edge of the hand row. HUD representation only —
+    // no hand imagery.
+    h += '<div class="palm"><span class="palm-num">' + pl.sanity + '</span><span class="palm-label">SANITY</span></div>';
   }
   // upkeep panel
   if (!isFoe && S.phase === 'upkeep' && S.active === pi) h += upkeepHTML(pi);
@@ -711,19 +737,31 @@ function pointInRect(x, y, r) {
 }
 /* Drop targets live in the viewing player's zone ('.pzone.me' — in hotseat
    that's the active player, matching isDraggable). Field accepts hand cards;
-   the discard pile accepts hand cards (when legal). */
+   the discard pile accepts hand cards (when legal). Staging slots accept
+   hand cards too — dropping on one plays the card to the field. */
 function dropTargetAt(x, y) {
   var field = document.querySelector('.pzone.me .field');
   var pile = document.querySelector('.pzone.me .discardpile');
   if (pile && pointInRect(x, y, pile.getBoundingClientRect())) return 'discard';
+  var slots = document.querySelectorAll('.pzone.me .staging-slot');
+  for (var i = 0; i < slots.length; i++) {
+    if (pointInRect(x, y, slots[i].getBoundingClientRect())) return 'field';
+  }
   if (field && pointInRect(x, y, field.getBoundingClientRect())) return 'field';
   return null;
 }
 function updateDropHighlight(x, y) {
   var t = dropTargetAt(x, y);
+  var overSlot = false;
+  document.querySelectorAll('.pzone.me .staging-slot').forEach(function (n) {
+    var on = t === 'field' && pointInRect(x, y, n.getBoundingClientRect());
+    n.classList.toggle('drop-over', on);
+    if (on) overSlot = true;
+  });
   document.querySelectorAll('.pzone.me .field, .pzone.me .discardpile').forEach(function (n) {
     var isField = n.classList.contains('field');
-    n.classList.toggle('drop-over', (t === 'field' && isField) || (t === 'discard' && !isField));
+    // the field only lights when hovered directly, not via a staging slot
+    n.classList.toggle('drop-over', (t === 'field' && isField && !overSlot) || (t === 'discard' && !isField));
   });
 }
 /* Discard legality: hand cards only during end-phase discard-down;
@@ -747,7 +785,7 @@ function showFlipHintOnce() {
     if (localStorage.getItem('mythos_drag_hint')) return;
     localStorage.setItem('mythos_drag_hint', '1');
     setTimeout(function () {
-      popUp('Tip: <b>long-press</b> a card in your hand, then drag it to your <b>field</b> to play it — or to the <b>discard pile</b>.', 'drag');
+      popUp('Tip: <b>long-press</b> a card in your hand, then drag it to your <b>field</b> or a <b>staging slot</b> to play it — or to the <b>discard pile</b>.', 'drag');
     }, 1500);
   } catch (e) {}
 }
@@ -755,7 +793,8 @@ function showFlipHintOnce() {
 function boardCardHTML(uid, isFoe) {
   var it = S.inst[uid], d = Dd(uid);
   var cls = 'bcard' + (it.feral ? ' feral' : '') + (it.psan <= 0 && d.type === 'Character' ? ' burned' : '') +
-    (it.asleepUntil >= S.turn ? ' asleep' : '');
+    (it.asleepUntil >= S.turn ? ' asleep' : '') +
+    (d.type === 'Abomination' ? ' standee' : '');
   if (S.phase === 'attack' && S.attackers.some(function (a) { return a.uid === uid; })) cls += ' attacking';
   if (S.blockers && Object.keys(S.blockers).some(function (k) { return S.blockers[k] === uid; })) cls += ' blocking';
   var front = '<img src="' + imgFor(uid) + '" alt="' + esc(d.name) + '">' +
