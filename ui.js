@@ -44,7 +44,11 @@ function reportIssue(context) {
   var c = el('report-copy');
   if (c) c.textContent = '⧉ Copy diagnostics';
   var r = el('report-modal');
-  if (r) r.style.display = 'flex';
+  if (r) { r.style.display = 'flex'; return; }
+  // Defensive fallback: if the modal markup is missing (e.g. a stale
+  // cached page served with this script), fall back to the mail app
+  // rather than silently doing nothing.
+  if (reportMailto) location.href = reportMailto;
 }
 function closeReportModal() { var r = el('report-modal'); if (r) r.style.display = 'none'; }
 function hideLoader() {
@@ -86,6 +90,11 @@ function runOpening() {
   showOpeningBeat('presents');
   openingLater(function () { if (openingBeat === 'presents') showOpeningBeat('loading'); },
     reduceMotionOn() ? 600 : 2200);
+  // Watchdog: the opening must never strand the user. If any beat is still
+  // showing 12s after the opening started (slow checks, throttled timers,
+  // a timer cleared by a stray event), finish to the menu. Normal flow
+  // reaches the menu in ~6s, so this only fires on a genuine stall.
+  openingLater(function () { if (openingBeat) finishOpening(); }, 12000);
 }
 
 function showOpeningBeat(beat) {
@@ -107,7 +116,10 @@ function advanceOpening() {
     openingClearTimers();
     showOpeningBeat('loading');
   } else if (openingBeat === 'loading') {
-    if (openingLoadDone) { openingClearTimers(); showOpeningBeat('troll'); }
+    // A tap means "skip" even before the checks finish — the checks are
+    // cosmetic progress, never a gate on advancing.
+    openingClearTimers();
+    showOpeningBeat('troll');
   } else if (openingBeat === 'troll') {
     finishOpening();
   }
@@ -135,6 +147,12 @@ function runLoadingBeat() {
   cont.style.display = 'none';
   fill.style.width = '0%';
   step.textContent = 'Loading…';
+  // Backstop: advance out of the loading beat 6s after it starts, whatever
+  // the readiness checks are doing. The 1350ms-after-Ready fast path below
+  // still fires first on a normal load; this only matters when a check
+  // stalls or its timer is lost on a cold load — the opening must flow
+  // with zero input either way.
+  openingLater(function () { if (openingBeat === 'loading') showOpeningBeat('troll'); }, 6000);
   // Letter-by-letter MYTHOS (instant when reduce motion is on).
   var letters = 'MYTHOS';
   if (reduceMotionOn()) { word.textContent = letters; }
@@ -253,8 +271,8 @@ function boot() {
    maybeAI() and aiStep() via their !S guards, and the draw queue is
    drained so no pending draw/AI timer can act on the abandoned match.
    Starting a new match from the menu rebuilds S fully in newMatch(). */
-function quitToMenu() {
-  if (!confirm('Quit to menu? The current match will be abandoned.')) return;
+function quitToMenu(skipConfirm) {
+  if (!skipConfirm && !confirm('Quit to menu? The current match will be abandoned.')) return;
   drawQueue.length = 0;
   closePopup();
   forceClearOverlays();
@@ -476,10 +494,25 @@ function refresh() {
   if (S.pending && S.pending.player !== undefined && mode === 'ai' && S.pending.player === aiIdx) {
     AI.decide(S); return refresh();
   }
+  // Phase/turn change owns every overlay: a modal belonging to the old
+  // phase (phase intro, blocker notice, error popup, detail view) must
+  // never survive into the new phase. Clear BEFORE re-rendering so the
+  // clear cannot be followed by a re-show of the old modal in this pass —
+  // maybePhasePopup below may only show the NEW phase's intro.
+  var key = S.turn + ':' + S.active + ':' + S.phase;
+  if (key !== lastPhaseKey) forceClearOverlays();
+  // A re-render replaces #board wholesale, which can reset the page scroll
+  // and strand below-fold controls. Preserve the scroll position across it.
+  var sy = (window.scrollY || document.documentElement.scrollTop || 0);
+  // Long-press drag timers belong to card elements this render is about to
+  // destroy — a timer left alive would start a phantom drag on a detached
+  // element and swallow the next tap. Cancel them before re-rendering.
+  clearDragTimers();
   renderBoard();
   renderLog();
   renderPending();
   maybePhasePopup();
+  if (sy) window.scrollTo(0, sy);
   // Draw animations run AFTER the phase popup is up, so pumpDrawQueue sees it
   // and waits for dismissal instead of playing underneath it.
   announceDraws();
@@ -581,7 +614,7 @@ function playerZoneHTML(pi, isFoe) {
     var fan = pl.hand.map(function (uid, i) {
       var t = n <= 1 ? 0 : (i / (n - 1)) * 2 - 1; // -1 (left edge) .. +1 (right edge)
       var rot = (t * 8).toFixed(1);
-      var drop = (Math.abs(t) * 10).toFixed(1);
+      var drop = (Math.abs(t) * 6).toFixed(1);
       return '<span class="fan" style="transform: rotate(' + rot + 'deg) translateY(' + drop + 'px)">' + handCardHTML(uid) + '</span>';
     }).join('');
     // hand HUD: discard pile left, fanned hand centre, deck pile right.
@@ -661,7 +694,16 @@ function toggleFlip(uid) {
  * The press that starts a drag sets suppressNextClick so the release-click
  * never selects/plays/opens the card. Buttons (▶, upkeep, etc.) opt out. */
 var suppressNextClick = false;
-var dragState = null; // {uid, zone, ghost, src}
+var dragState = null; // {uid, zone, ghost, src, sx, sy}
+var dragTimerRegistry = []; // pending long-press timers (bindDrag closures)
+// A re-render destroys the card elements these timers belong to — their
+// touchend/mouseup listeners never fire, so a timer left alive would start
+// a phantom drag on a detached element and swallow the next tap. Clear all
+// pending long-press timers before any re-render / overlay clear.
+function clearDragTimers() {
+  dragTimerRegistry.forEach(clearTimeout);
+  dragTimerRegistry = [];
+}
 
 function isDraggable(uid, zone) {
   if (!S || S.winner != null) return false;
@@ -687,9 +729,18 @@ function bindDrag(root) {
       sx = x; sy = y;
       clearTimeout(timer);
       // 350ms hold (was 500ms — more forgiving for real fingers)
-      timer = setTimeout(function () { beginDrag(uid, zone, card); }, 350);
+      timer = setTimeout(function () {
+        var i = dragTimerRegistry.indexOf(timer);
+        if (i >= 0) dragTimerRegistry.splice(i, 1);
+        beginDrag(uid, zone, card, sx, sy);
+      }, 350);
+      dragTimerRegistry.push(timer);
     }
-    function cancel() { clearTimeout(timer); timer = null; }
+    function cancel() {
+      clearTimeout(timer);
+      if (timer) { var i = dragTimerRegistry.indexOf(timer); if (i >= 0) dragTimerRegistry.splice(i, 1); }
+      timer = null;
+    }
     // 16px slop (was 10px — forgiving of natural finger drift during hold)
     function moved(x, y) { return Math.abs(x - sx) > 16 || Math.abs(y - sy) > 16; }
     card.addEventListener('touchstart', function (e) {
@@ -713,7 +764,7 @@ function bindDrag(root) {
   });
 }
 
-function beginDrag(uid, zone, cardEl) {
+function beginDrag(uid, zone, cardEl, sx, sy) {
   if (dragState || !isDraggable(uid, zone)) return;
   var rect = cardEl.getBoundingClientRect();
   var ghost = cardEl.cloneNode(true);
@@ -727,7 +778,7 @@ function beginDrag(uid, zone, cardEl) {
   ghost.querySelectorAll('button, a').forEach(function (b) { b.remove(); });
   document.body.appendChild(ghost);
   cardEl.classList.add('drag-src');
-  dragState = { uid: uid, zone: zone, ghost: ghost, src: cardEl };
+  dragState = { uid: uid, zone: zone, ghost: ghost, src: cardEl, sx: sx, sy: sy };
   // Safety timer: auto-cancel if the drop event is ever lost
   dragState.safetyTimer = setTimeout(function () { if (dragState) cleanupDrag(); }, 15000);
   document.body.classList.add('dragging');
@@ -756,8 +807,13 @@ function docDragEnd(e) {
   else { x = e.clientX; y = e.clientY; }
   var ds = dragState;
   cleanupDrag();
-  suppressNextClick = true; // swallow the release click
+  // Only swallow the release click if the pointer actually moved (a real
+  // drag) or the drop already acted (played/discarded the card). A plain
+  // long-press tap that never moved must not eat the NEXT tap — that ate
+  // the attacker tap after selecting a blocker in Defend.
+  var moved = Math.abs(x - ds.sx) > 16 || Math.abs(y - ds.sy) > 16;
   var target = dropTargetAt(x, y);
+  suppressNextClick = moved || target === 'field' || target === 'discard';
   if (target === 'field' && ds.zone === 'hand') {
     quickPlay(ds.uid); // same rules as the ▶ button
   } else if (target === 'discard') {
@@ -765,7 +821,7 @@ function docDragEnd(e) {
   }
   // else: released elsewhere — snap back (re-render restores the card)
 }
-function docDragCancel() { cleanupDrag(); suppressNextClick = true; }
+function docDragCancel() { cleanupDrag(); }
 function cleanupDrag() {
   var ds = dragState;
   dragState = null;
@@ -784,7 +840,7 @@ function cleanupDrag() {
 // lost (mouse released outside the window, automation glitch, etc.), the
 // drag auto-cancels after 15s. Escape cancels immediately.
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape' && dragState) { cleanupDrag(); suppressNextClick = true; }
+  if (e.key === 'Escape' && dragState) { cleanupDrag(); }
 });
 window.addEventListener('blur', function () { if (dragState) cleanupDrag(); });
 function pointInRect(x, y, r) {
@@ -889,9 +945,11 @@ function handCardHTML(uid) {
     cls + (playable ? ' playable' : ''), playBtn);
 }
 
-/* Tap ▶ on a hand card: play it immediately when no extra choices are needed.
-   Cards needing targets, leash choices, or ritual setup fall back to the
-   detail modal flow. */
+/* Tap ▶ on a hand card: play it immediately. ONE behavior, same as the
+   detail modal's Play button: when choices are needed, go straight to the
+   choice UI (leash picker / ritual picker / targeting banner) — never the
+   generic detail modal, which made ▶ sometimes play and sometimes just
+   open a card view. */
 function quickPlay(uid) {
   var me = meIndex(), d = Dd(uid);
   if (!(S.phase === 'main' && S.active === me)) { popUp('Play cards during your <b>Main phase</b>.', 'main'); return; }
@@ -901,10 +959,11 @@ function quickPlay(uid) {
     if (!r.ok) popUp(esc(r.error), 'traps');
     return afterAction();
   }
-  if (d.type === 'Ritual') { openDetail(uid, 'hand'); return; }
+  if (d.type === 'Ritual') { ritualModal(uid); return; }
   var c = E.canPlay(S, me, uid);
   if (!c.ok) { popUp(esc(c.error), 'main'); return; }
-  if (c.need) { openDetail(uid, 'hand'); return; } // target/leash → modal choices
+  if (c.need === 'target') { targeting = { kind: 'play', uid: uid, spec: c.targetSpec, label: cname(uid) }; return refresh(); }
+  if (c.need === 'leash' || c.need === 'mole' || c.need === 'boardsplit') return leashModal(uid, c);
   r = E.playCard(S, me, uid, {});
   if (!r.ok) popUp(esc(r.error), null);
   afterAction();
@@ -1024,35 +1083,48 @@ function onCardClick(uid, zone) {
       var already = S.attackers.some(function (a) { return a.uid === uid; });
       if (already) {
         var ru = E.undeclareAttacker(S, me, uid);
-        if (!ru.ok) { popUp(esc(ru.error), 'attack'); return; }
+        if (!ru.ok) { popUp(esc(ru.error), 'attack'); refresh(); return; }
         return afterAction();
       }
       if (E.canAttack(S, uid)) {
         var r = E.declareAttacker(S, me, uid, { kind: 'player', player: 1 - me });
-        if (!r.ok) { popUp(esc(r.error), 'attack'); return; }
+        if (!r.ok) { popUp(esc(r.error), 'attack'); refresh(); return; }
         return afterAction();
       }
-      popUp(esc(attackWhyNot(uid)), 'attack'); return;
+      // Rejected (e.g. summoning sickness): re-render so the red
+      // "attacking" highlight — derived from S.attackers — cannot linger
+      // on a creature that was never declared.
+      popUp(esc(attackWhyNot(uid)), 'attack'); refresh(); return;
     }
   }
-  // defend phase: defender clicks own creature to select, then an attacker to assign
+  // defend phase: defender clicks own creature to select, then an attacker to assign.
+  // Defend messaging is all non-blocking toasts: the old step-1 notice was a
+  // full-screen modal that blocked board clicks for 2.5s while telling the
+  // user to click an attacker, and a failed step-2 fell through to the
+  // detail modal — both stranded the block. A block-intent click never
+  // opens the detail modal; it succeeds, or explains why it didn't.
   if (S.phase === 'defend' && zone === 'board' && S.attackers.length) {
     var di = defenderIndex(), it2 = S.inst[uid];
     // 1. click one of the defender's creatures to select it as the blocker
     if (it2.controller === di && E.canBlock(S, uid)) {
       blockSel = uid;
-      popUp('<b>' + esc(cname(uid)) + '</b> selected as blocker — now click an attacker.', 'defend');
+      toast(cname(uid) + ' selected as blocker — now click an attacker.');
       refresh(); return;
     }
-    // 2. click an attacker to assign the selected blocker to it
-    if (it2.controller === S.active && blockSel) {
+    // 2. click an attacker (battlefield card OR the Attackers-list line —
+    // both carry data-uid/data-zone="board" and land here) to assign it
+    if (it2.controller === S.active) {
+      if (!blockSel) { toast('Click one of your creatures first to select it as a blocker, then click this attacker.'); return; }
       var atk = S.attackers.filter(function (a) { return a.uid === uid; })[0];
-      if (atk && E.canBlock(S, blockSel)) {
-        var r2 = E.declareBlocker(S, di, blockSel, uid);
-        blockSel = null;
-        if (!r2.ok) { popUp(esc(r2.error), 'defend'); return; }
-        return afterAction();
+      if (!atk) { toast('That card is not attacking — click one of the attacking cards.'); return; }
+      if (!E.canBlock(S, blockSel)) {
+        toast('The selected blocker can no longer block — pick another creature.');
+        blockSel = null; refresh(); return;
       }
+      var r2 = E.declareBlocker(S, di, blockSel, uid);
+      if (!r2.ok) { toast(r2.error); return; } // keep blockSel: retry on another attacker
+      blockSel = null;
+      return afterAction();
     }
   }
   openDetail(uid, zone);
@@ -1072,14 +1144,27 @@ function fireTargeted(targetUid) {
 }
 
 /* detail modal */
+function markDetailNarrow() {
+  // JS fallback for the <=600px stacked detail layout (see the
+  // .detail-narrow rules in style.css): if a browser reports orientation
+  // wrong, the portrait media query may not match, so mark narrow layouts
+  // by width as well. Called by every path that opens #detail.
+  var n = el('detail');
+  if (!n) return;
+  if (window.innerWidth <= 600) n.classList.add('detail-narrow');
+  else n.classList.remove('detail-narrow');
+}
 function openDetail(uid, zone) {
   var d = Dd(uid), it = S.inst[uid], me = meIndex();
+  markDetailNarrow();
   var h = flipWrap(uid, 'detail',
     '<img class="zoomable" src="' + imgFor(uid) + '" alt="' + esc(d.name) + '">', 'dcard');
   h += '<div class="dinfo"><h3>' + esc(d.name) + '</h3>';
   if (d.title) h += '<div class="dtitle">' + esc(d.title) + '</div>';
   h += '<div class="dtype">' + esc(d.type) + ' · ' + esc(statLine(uid)) + '</div>';
   h += '<p class="drules">' + esc(d.rules || '—') + '</p>';
+  if (d.type === 'Character' && it.zone === 'board' && it.asleepUntil >= S.turn)
+    h += '<p class="dnote">💤 ASLEEP — cannot attack, block, or use abilities until it wakes. It still provides Control for leashes.</p>';
   if (d.flavor) h += '<p class="dflavor">' + esc(d.flavor) + '</p>';
   h += '<div class="dbtns">';
   var mine = it.controller === me || (zone === 'hand' && it.owner === me);
@@ -1154,6 +1239,7 @@ function leashModal(uid, chk) {
     if (!r.ok) popUp(esc(r.error), 'leash');
     closeDetail(); return afterAction();
   }
+  markDetailNarrow();
   var h = '<h3>Leash ' + esc(cname(uid)) + ' to:</h3><div class="dbtns">';
   opts.forEach(function (o, i) {
     h += '<button data-i="' + i + '">' + esc(cname(o.char)) + (o.foe ? ' (ENEMY — infiltration)' : '') + ' [' + E.freeControl(S, o.char) + ' free]</button>';
@@ -1175,6 +1261,7 @@ function leashModal(uid, chk) {
 function ritualModal(uid) {
   var me = meIndex(), info = E.ritualInfo(S, me, uid);
   if (!info.ok) { popUp(esc(info.error), 'rituals'); return; }
+  markDetailNarrow();
   var h = '<h3>Perform ' + esc(cname(uid)) + ' (' + info.cost + '◈)</h3>';
   h += '<p>Site: <b>' + esc(cname(info.site)) + '</b></p>';
   h += '<p>Sacrifice which burned-out character?</p><div class="dbtns">';
@@ -1449,7 +1536,11 @@ function renderGameOver() {
     '<p>Turns: ' + S.turn + ' · Final sanity — ' + esc(S.players[me].name) + ': ' + S.players[me].sanity + ' · ' + esc(S.players[foe].name) + ': ' + S.players[foe].sanity + ' · Rituals: ' + S.players[me].ritualsDone.length + '/3</p>' +
     '<button id="btn-again">Play again</button> <button id="btn-gameover-menu">Menu</button></div>';
   el('btn-again').onclick = function () { location.reload(); };
-  el('btn-gameover-menu').onclick = function () { quitToMenu(); };
+  // The match is already over, so there is nothing to abandon: skip the
+  // native confirm() here. (confirm() auto-dismisses as "no" in automated
+  // browsers, which made this button look dead; a real browser never
+  // needed the prompt on this screen either.)
+  el('btn-gameover-menu').onclick = function () { quitToMenu(true); };
   renderLog();
 }
 
@@ -1468,7 +1559,9 @@ var RULE_INFO = {
   attack: { title: 'Attack',
     text: 'Click your abominations to declare them as attackers — click again to stand one down. Only abominations attack; characters never attack (but they can block). Summoning-sick abominations (just played this turn) can\'t attack. Then advance to Defend.' },
   defend: { title: 'Defend & blocking',
-    text: 'The defender assigns blockers: click one of your creatures, then click the attacker it blocks. Characters CAN block even though they can\'t attack. Each blocker stops one attacker. Unblocked attackers deal their power straight to the defending player\'s sanity.' },
+    text: 'The defender assigns blockers: click one of your creatures, then click the attacker it blocks. Characters CAN block even though they can\'t attack. Each blocker stops one attacker. Unblocked attackers deal their power straight to the defending player\'s sanity. Asleep characters can\'t block.' },
+  asleep: { title: 'Asleep',
+    text: 'An asleep character cannot attack, block, or use abilities until it wakes — it stays asleep through the next turn. It still provides Control for leashes, so abominations leashed to it stay leashed.' },
   resolve: { title: 'Resolve combat',
     text: 'Damage is applied: blocked attackers trade blows with their blockers (power vs. flesh — destroyed at 0 flesh), and unblocked attackers hit the defending player\'s sanity directly. Surviving blockers stay on the field.' },
   end: { title: 'End phase & discarding',
@@ -1517,6 +1610,7 @@ var PHASE_INTRO = {
 function forceClearOverlays() {
   clearTimeout(popupTimer);
   popupShowingInfo = false;
+  clearDragTimers();
   ['popup', 'detail', 'zoom', 'auth-modal'].forEach(function (id) {
     var n = el(id); if (n) n.style.display = 'none';
   });

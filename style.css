@@ -148,9 +148,10 @@ img.facedown { filter: brightness(.95); }
 .setup-box { max-width: 900px; margin: 30px auto; background: var(--panel); border: 1px solid var(--gold); border-radius: 12px; padding: 24px; text-align: center; }
 .pass-note { color: var(--blood); font-weight: bold; }
 #toast {
-  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  position: fixed; top: 54px; bottom: auto; left: 50%; transform: translateX(-50%);
   background: #2a1e10; border: 1px solid var(--gold); color: var(--ink);
   padding: 10px 18px; border-radius: 8px; z-index: 100; font-size: 15px;
+  max-width: 92vw; text-align: center;
 }
 
 /* ---- responsive: landscape / portrait / desktop ----
@@ -205,8 +206,10 @@ img.facedown { filter: brightness(.95); }
 /* ---- portrait up to 600px: stat captions + turn header ----
  * The portrait check ran at 540px wide, so the 480px breakpoint missed
  * these two fixes. The topbtns order rides along: the full-width
- * turn-info row (order 3) only lays out right with the buttons at order 2. */
-@media (max-width: 600px) and (orientation: portrait) {
+ * turn-info row (order 3) only lays out right with the buttons at order 2.
+ * No orientation condition: narrow is narrow — a browser that reports
+ * orientation wrong must still get the narrow layout. */
+@media (max-width: 600px) {
   .bcard .bstats, .hcard .bstats { font-size: 10px; }
   .topbtns { order: 2; }
   .turn-info { flex: 1 1 100%; order: 3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
@@ -236,7 +239,7 @@ img.facedown { filter: brightness(.95); }
   .modal { max-height: 94vh; padding: 12px; }
   #detail-body img.zoomable { width: min(200px, 40vh); }
   #log { max-height: 28vh; font-size: 12px; }
-  #toast { bottom: 12px; font-size: 13px; padding: 8px 14px; }
+  #toast { top: 44px; bottom: auto; font-size: 13px; padding: 8px 14px; }
   button { font-size: 12px; padding: 6px 10px; }
 }
 
@@ -380,7 +383,7 @@ body.dragging .pzone.me .staging-slot.drop-over {
   display: flex; align-items: flex-start; gap: 10px;
   margin-top: 10px; padding-top: 8px; border-top: 1px dashed #3a3a4a;
 }
-.hand-hud .hand { border-top: none; margin-top: 0; padding-top: 0; padding-bottom: 12px; flex: 1; justify-content: center; }
+.hand-hud .hand { border-top: none; margin-top: 0; padding-top: 0; padding-bottom: 28px; flex: 1; justify-content: center; }
 .hand-hud .discardpile, .hand-hud .deckpile { flex-shrink: 0; margin-top: 6px; }
 .hand-hud .discardpile { margin-left: 0; }
 /* fanned hand cards: inline arc wrappers (rotation set inline per card) */
@@ -391,7 +394,7 @@ body.dragging .pzone.me .staging-slot.drop-over {
    hand gets bottom padding too, so the fanned cards' 10px edge drop
    can't reach the chip either. HUD representation only — no hand imagery. */
 .palm {
-  width: max-content; margin: 8px auto 6px; position: relative; z-index: 5;
+  width: max-content; margin: 14px auto 6px; position: relative; z-index: 5;
   text-align: center; padding: 4px 22px 5px; border-radius: 999px;
   background: radial-gradient(ellipse at center, #1c1430 0%, #0e0e16 75%);
   border: 1px solid var(--violet);
@@ -569,7 +572,8 @@ body.dragging .pzone.me .discardpile.drop-over {
 /* beat 1: MYTHOS presents — card art backdrop, darkened */
 .presents-art {
   position: absolute; inset: 0;
-  background: linear-gradient(rgba(11,11,16,.78), rgba(11,11,16,.82)),
+  background-color: #0a0a0f;
+  background: linear-gradient(rgba(10,10,15,.95), rgba(10,10,15,.96)),
     url('assets/cards/001.webp') center / cover no-repeat;
 }
 .presents-word { position: relative; }
@@ -657,12 +661,25 @@ body.reduce-motion .load-continue { animation: none !important; transition: none
  * detail text is squeezed into a sliver clipped off-screen. Stack the card
  * on top and the details below, full width, with the action buttons sticky
  * at the bottom so Close / Flip are always visible without scrolling. */
-#detail-body > h3 { padding-right: 46px; } /* leash / ritual choice headings clear the X */
-@media (max-width: 600px) and (orientation: portrait) {
+#detail-body > h3 { padding-right: 46px; overflow-wrap: break-word; } /* leash / ritual choice headings clear the X */
+@media (max-width: 600px) {
   #detail .modal { max-width: 94vw; padding: 12px; }
   #detail-body { flex-direction: column; flex-wrap: nowrap; align-items: center; gap: 10px; width: 100%; }
   #detail-body img.zoomable, .dcard .card3d-front img { width: min(220px, 62vw); }
   .dinfo { min-width: 0; width: 100%; }
   .dinfo h3 { padding-right: 46px; }
   .dinfo .dbtns { position: sticky; bottom: 0; background: var(--panel); padding-top: 8px; z-index: 2; }
+  #detail-body > h3 { width: 100%; white-space: normal; overflow: visible; text-overflow: clip; }
 }
+/* JS fallback for the same stacking (see markDetailNarrow in ui.js): if a
+   browser reports orientation wrong, the media query above may not match,
+   so openDetail/leashModal/ritualModal add .detail-narrow at <=600px. */
+#detail.detail-narrow .modal { max-width: 94vw; padding: 12px; }
+#detail.detail-narrow #detail-body { flex-direction: column; flex-wrap: nowrap; align-items: center; gap: 10px; width: 100%; }
+#detail.detail-narrow #detail-body img.zoomable, #detail.detail-narrow .dcard .card3d-front img { width: min(220px, 62vw); }
+#detail.detail-narrow .dinfo { min-width: 0; width: 100%; }
+#detail.detail-narrow .dinfo h3 { padding-right: 46px; }
+#detail.detail-narrow .dinfo .dbtns { position: sticky; bottom: 0; background: var(--panel); padding-top: 8px; z-index: 2; }
+#detail.detail-narrow #detail-body > h3 { width: 100%; white-space: normal; overflow: visible; text-overflow: clip; }
+/* status note inside the detail modal (e.g. ASLEEP) */
+.dnote { font-size: 14px; color: #9fd4ff; margin: 6px 0; }
