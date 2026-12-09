@@ -52,7 +52,7 @@ window.addEventListener('unhandledrejection', function (e) {
 <!-- Opening sequence: MYTHOS presents → loading → Troll Squad → menu.
      Shown by runOpening() after the loader hides. Every beat is skippable
      (tap / click / key). The loader above stays as the load-error safety. -->
-<div id="opening" style="display:none" aria-label="Opening sequence">
+<div id="opening" style="display:none" role="dialog" aria-label="Opening sequence">
   <div class="opening-beat" id="beat-presents" style="display:none">
     <div class="presents-art"></div>
     <div class="presents-word">
@@ -74,6 +74,7 @@ window.addEventListener('unhandledrejection', function (e) {
     <div class="troll-word">
       <h1>TROLL SQUAD</h1>
       <div class="troll-sub">PRODUCTIONS</div>
+      <p class="load-continue">Press to continue</p>
     </div>
   </div>
   <div class="opening-skip"><button id="opening-skip" class="skip-btn">Skip to Menu »</button></div>

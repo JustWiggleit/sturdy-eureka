@@ -82,6 +82,11 @@ function showOpeningBeat(beat) {
     el(id).style.display = id === 'beat-' + beat ? 'flex' : 'none';
   });
   if (beat === 'loading') runLoadingBeat();
+  // Troll beat: auto-advance like the presents beat, so a user who never
+  // taps/clicks/presses a key can't get stranded on the Troll Squad card.
+  // The "Press to continue" hint on the beat is the visible cue.
+  if (beat === 'troll') openingLater(function () { if (openingBeat === 'troll') finishOpening(); },
+    reduceMotionOn() ? 600 : 1800);
 }
 
 function advanceOpening() {
@@ -132,7 +137,7 @@ function runLoadingBeat() {
   var checks = [
     { label: 'Loading cards…', ok: function () { return !!(window.MYTHOS_DATA && DATA.cards && DATA.cards.length); } },
     { label: 'Loading decks…', ok: function () { return !!(DATA.decks && DATA.decks.cult && DATA.decks.board); } },
-    { label: 'Checking membership…', ok: function () { return !!window.MYTHOS_FIREBASE; } },
+    { label: 'Connecting…', ok: function () { return !!window.MYTHOS_FIREBASE; } },
     { label: 'Ready.', ok: function () { return true; } }
   ];
   var ci = 0;
@@ -216,6 +221,20 @@ function boot() {
   if (window.MYTHOS_FIREBASE) window.MYTHOS_FIREBASE.onReady(refreshMemberBadge);
   hideLoader();
   runOpening();
+}
+/* Quit to the main menu without replaying the opening (unlike Restart,
+   which reloads the page). Safe mid-match: nulling S stops refresh(),
+   maybeAI() and aiStep() via their !S guards, and the draw queue is
+   drained so no pending draw/AI timer can act on the abandoned match.
+   Starting a new match from the menu rebuilds S fully in newMatch(). */
+function quitToMenu() {
+  if (!confirm('Quit to menu? The current match will be abandoned.')) return;
+  drawQueue.length = 0;
+  closePopup();
+  S = null;
+  el('game-screen').style.display = 'none';
+  el('start-screen').style.display = 'block';
+  showMenuPanel('menu-main');
 }
 function newMatch() {
   setupDone = false; blockSel = null;
@@ -456,6 +475,7 @@ function renderBoard() {
     '<span id="member-chip" class="member-chip"></span>' +
     '<span class="turn-info">Turn ' + S.turn + ' · ' + esc(S.players[active].name) + (active === me ? ' (YOU)' : '') + ' · <b>' + phaseLabel() + '</b></span>' +
     '<span class="topbtns"><button id="btn-log">Log</button><button id="btn-restart">Restart</button>' +
+    '<button id="btn-menu">Menu</button>' +
     '<button id="btn-next">Next phase →</button></span></div>';
   h += '<div id="phase-banner">' + phaseBanner() + '</div>';
   h += playerZoneHTML(foe, true);
@@ -464,6 +484,7 @@ function renderBoard() {
   el('board').innerHTML = h;
   el('btn-log').onclick = function () { logOpen = !logOpen; el('log').style.display = logOpen ? 'block' : 'none'; };
   el('btn-restart').onclick = function () { if (confirm('Restart the match?')) location.reload(); };
+  el('btn-menu').onclick = function () { quitToMenu(); };
   el('btn-next').onclick = onNextPhase;
   bindBoard();
   bindCardZoom();
@@ -558,11 +579,12 @@ function statParts(uid) {
 }
 function statLine(uid) { return statParts(uid).join(' · '); }
 /* HTML version: each stat is one unbreakable span, so captions wrap only
-   between stats, never in the middle of one. */
+   between stats, never in the middle of one. The "·" separator lives
+   inside the following stat's span, so it can never strand at a line start. */
 function statLineHTML(uid) {
-  return statParts(uid).map(function (p) {
-    return '<span class="stat">' + esc(p) + '</span>';
-  }).join('<span class="stat-sep"> · </span>');
+  return statParts(uid).map(function (p, i) {
+    return '<span class="stat">' + (i ? '· ' : '') + esc(p) + '</span>';
+  }).join(' ');
 }
 
 /* 3D flip-card wrapper: front face = card art, back face = card back.
