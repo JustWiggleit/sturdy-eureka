@@ -49,30 +49,87 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
+<!-- Opening sequence: MYTHOS presents → loading → Troll Squad → menu.
+     Shown by runOpening() after the loader hides. Every beat is skippable
+     (tap / click / key). The loader above stays as the load-error safety. -->
+<div id="opening" style="display:none" aria-label="Opening sequence">
+  <div class="opening-beat" id="beat-presents" style="display:none">
+    <div class="presents-art"></div>
+    <div class="presents-word">
+      <h1>MYTHOS</h1>
+      <div class="presents-sub">presents</div>
+    </div>
+  </div>
+  <div class="opening-beat" id="beat-loading" style="display:none">
+    <div class="loader-inner">
+      <h1 id="loading-word">MYTHOS</h1>
+      <div class="subtitle">HOSTILE TAKEOVER</div>
+      <div class="loadbar"><div id="loadbar-fill"></div></div>
+      <p id="load-step">Loading…</p>
+      <p id="load-tip"></p>
+      <p id="load-continue" class="load-continue" style="display:none">Press to continue</p>
+    </div>
+  </div>
+  <div class="opening-beat" id="beat-troll" style="display:none">
+    <div class="troll-word">
+      <h1>TROLL SQUAD</h1>
+      <div class="troll-sub">PRODUCTIONS</div>
+    </div>
+  </div>
+  <div class="opening-skip"><button id="opening-skip" class="skip-btn">Skip to Menu »</button></div>
+</div>
+
 <div id="start-screen" style="display:none">
   <div class="title-block">
     <h1>MYTHOS</h1>
     <div class="subtitle">HOSTILE TAKEOVER</div>
     <p class="tagline">A corporate-Lovecraft card game for 2 players. Playable prototype v1.</p>
   </div>
-  <div class="deck-pick">
-    <div class="deck-card"><h3 id="deck-a-name">Deck A</h3><p>Ritual control — burn out your team, then take over reality.</p></div>
-    <div class="vs">VS</div>
-    <div class="deck-card"><h3 id="deck-b-name">Deck B</h3><p>Hostile aggro — flood the board and break their mind.</p></div>
-  </div>
-  <div class="mode-btns">
-    <button id="start-login" class="login-btn">🔑 Login (members)</button>
-    <button id="start-guest">🎫 Play as guest</button>
-  </div>
   <div id="member-badge" class="member-badge" style="display:none"></div>
-  <div class="mode-btns">
-    <button id="start-hotseat">👥 2 Players (hotseat)</button>
-    <button id="start-ai">🤖 Play vs AI</button>
+
+  <!-- Traditional main menu -->
+  <nav class="menu-list" id="menu-main">
+    <button id="menu-play" class="menu-btn">▶ Play</button>
+    <button id="menu-collection" class="menu-btn">▦ Collection</button>
+    <button id="menu-howto" class="menu-btn">? How to Play</button>
+    <button id="start-login" class="menu-btn login-btn">🔑 Member Login</button>
+    <button id="menu-settings" class="menu-btn">⚙ Settings</button>
+    <button id="start-report" class="menu-btn report-btn">⚠ Report Issue</button>
+  </nav>
+
+  <!-- Play: choose a mode -->
+  <div class="menu-panel" id="menu-mode" style="display:none">
+    <h2>Choose a mode</h2>
+    <div class="mode-btns">
+      <button id="start-hotseat">👥 2 Players (hotseat)</button>
+      <button id="start-ai">🤖 Play vs AI</button>
+      <button id="start-guest">🎫 Play as guest</button>
+    </div>
+    <button class="menu-back" data-back="menu-main">← Back to menu</button>
   </div>
-  <div class="mode-btns">
-    <button id="start-report" class="report-btn">⚠ Report issue</button>
+
+  <!-- Play: choose your deck -->
+  <div class="menu-panel" id="menu-decks" style="display:none">
+    <h2>Choose your deck</h2>
+    <div class="deck-pick">
+      <div class="deck-card deck-pickable" id="deck-pick-a" role="button" tabindex="0"><h3 id="deck-a-name">Deck A</h3><p id="deck-a-desc">Ritual control — burn out your team, then take over reality.</p></div>
+      <div class="vs">VS</div>
+      <div class="deck-card deck-pickable" id="deck-pick-b" role="button" tabindex="0"><h3 id="deck-b-name">Deck B</h3><p id="deck-b-desc">Hostile aggro — flood the board and break their mind.</p></div>
+    </div>
+    <p class="deck-note" id="deck-note"></p>
+    <button class="menu-back" data-back="menu-mode">← Back to modes</button>
   </div>
-  <details class="howto">
+
+  <!-- Collection -->
+  <div class="menu-panel" id="menu-collection-panel" style="display:none">
+    <h2>Collection</h2>
+    <div id="collection-body"><p>Sign in as a member to see your owned cards.</p></div>
+    <button class="menu-back" data-back="menu-main">← Back to menu</button>
+  </div>
+  <!-- How to play -->
+  <div class="menu-panel" id="menu-howto-panel" style="display:none">
+    <h2>How to Play</h2>
+  <details class="howto" open>
     <summary>How to play (quick)</summary>
     <ul>
       <li>Each player starts at <b>40 sanity</b> — it's your life <i>and</i> your currency.</li>
@@ -88,6 +145,20 @@ window.addEventListener('unhandledrejection', function (e) {
       <li><b>Double-click</b> any card image to zoom it. <b>Long-press and drag</b> a hand card to your field to play it, or to the discard pile. Use the <b>Flip</b> button in a card's detail view to turn it over.</li>
     </ul>
   </details>
+    <button class="menu-back" data-back="menu-main">← Back to menu</button>
+  </div>
+
+  <!-- Settings -->
+  <div class="menu-panel" id="menu-settings-panel" style="display:none">
+    <h2>Settings</h2>
+    <label class="setting-row"><input type="checkbox" id="setting-sound"> Sound <span class="setting-note">(no sounds in v1 yet)</span></label>
+    <label class="setting-row"><input type="checkbox" id="setting-motion"> Reduce motion</label>
+    <button class="menu-back" data-back="menu-main">← Back to menu</button>
+  </div>
+
+  <div class="menu-foot">
+    <button id="menu-replay" class="link-btn">↻ Replay Opening</button>
+  </div>
   <p class="foot">v1 prototype — rules simplifications listed in README.md · art: the MYTHOS 060 set</p>
 </div>
 

@@ -40,6 +40,124 @@ function hideLoader() {
   var s = el('start-screen'); if (s) s.style.display = 'block';
 }
 
+/* ---------------- opening sequence ----------------
+ * Four beats: MYTHOS presents → loading → Troll Squad → menu.
+ * Every beat is skippable with a tap / click / keypress. The loader's
+ * error trap is untouched: if boot never runs, the opening never starts. */
+var OPENING_TIPS = [
+  'Each player starts at 40 sanity — it is your life and your currency.',
+  'Win by breaking the enemy to 0 sanity, completing 3 rituals, or decking them out.',
+  'Upkeep: pay each abomination or it goes feral and eats your sanity.',
+  'Double-click any card image to zoom it.',
+  'Characters never attack but can block. At 0 personal sanity they burn out.',
+  'Rituals need a ritual site plus a burned-out character sacrificed.'
+];
+var openingBeat = null;        // 'presents' | 'loading' | 'troll' | null
+var openingTimers = [];
+var openingLoadDone = false;
+
+function openingLater(fn, ms) { openingTimers.push(setTimeout(fn, ms)); }
+function openingClearTimers() { openingTimers.forEach(clearTimeout); openingTimers = []; }
+function reduceMotionOn() {
+  try { return localStorage.getItem('mythos_reduce_motion') === '1'; } catch (e) { return false; }
+}
+
+function runOpening() {
+  openingClearTimers();
+  openingLoadDone = false;
+  var o = el('opening');
+  o.classList.remove('opening-fade');
+  o.style.display = 'flex';
+  el('start-screen').style.display = 'none';
+  el('game-screen').style.display = 'none';
+  showMenuPanel('menu-main');
+  showOpeningBeat('presents');
+  openingLater(function () { if (openingBeat === 'presents') showOpeningBeat('loading'); },
+    reduceMotionOn() ? 600 : 2200);
+}
+
+function showOpeningBeat(beat) {
+  openingBeat = beat;
+  ['beat-presents', 'beat-loading', 'beat-troll'].forEach(function (id) {
+    el(id).style.display = id === 'beat-' + beat ? 'flex' : 'none';
+  });
+  if (beat === 'loading') runLoadingBeat();
+}
+
+function advanceOpening() {
+  if (!openingBeat) return;
+  if (openingBeat === 'presents') {
+    openingClearTimers();
+    showOpeningBeat('loading');
+  } else if (openingBeat === 'loading') {
+    if (openingLoadDone) { openingClearTimers(); showOpeningBeat('troll'); }
+  } else if (openingBeat === 'troll') {
+    finishOpening();
+  }
+}
+
+function finishOpening() {
+  openingClearTimers();
+  openingBeat = null;
+  var o = el('opening');
+  el('start-screen').style.display = 'block';
+  o.classList.add('opening-fade');
+  openingLater(function () {
+    o.style.display = 'none';
+    o.classList.remove('opening-fade');
+  }, reduceMotionOn() ? 0 : 500);
+}
+
+function runLoadingBeat() {
+  var word = el('loading-word');
+  var fill = el('loadbar-fill');
+  var step = el('load-step');
+  var tip = el('load-tip');
+  var cont = el('load-continue');
+  openingLoadDone = false;
+  cont.style.display = 'none';
+  fill.style.width = '0%';
+  step.textContent = 'Loading…';
+  // Letter-by-letter MYTHOS (instant when reduce motion is on).
+  var letters = 'MYTHOS';
+  if (reduceMotionOn()) { word.textContent = letters; }
+  else {
+    (function typeLetter(n) {
+      if (openingBeat !== 'loading') return;
+      word.textContent = letters.slice(0, n);
+      if (n < letters.length) openingLater(function () { typeLetter(n + 1); }, 90);
+    })(1);
+  }
+  // Honest progress: each step is a real readiness check, in order.
+  var checks = [
+    { label: 'Loading cards…', ok: function () { return !!(window.MYTHOS_DATA && DATA.cards && DATA.cards.length); } },
+    { label: 'Loading decks…', ok: function () { return !!(DATA.decks && DATA.decks.cult && DATA.decks.board); } },
+    { label: 'Checking membership…', ok: function () { return !!window.MYTHOS_FIREBASE; } },
+    { label: 'Ready.', ok: function () { return true; } }
+  ];
+  var ci = 0;
+  (function runCheck() {
+    if (openingBeat !== 'loading') return;
+    var c = checks[ci];
+    step.textContent = c.ok() ? c.label : c.label + ' (failed — continuing offline)';
+    fill.style.width = Math.round(((ci + 1) / checks.length) * 100) + '%';
+    ci++;
+    if (ci < checks.length) openingLater(runCheck, 260);
+    else {
+      openingLoadDone = true;
+      cont.style.display = 'block';
+    }
+  })();
+  // Rotating gameplay tips while the bar runs.
+  var ti = 0;
+  (function rotateTip() {
+    if (openingBeat !== 'loading') return;
+    tip.textContent = OPENING_TIPS[ti % OPENING_TIPS.length];
+    ti++;
+    openingLater(rotateTip, 1800);
+  })();
+}
+
 function el(id) { return document.getElementById(id); }
 function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 function Dd(uid) { return cardDef(S.inst[uid].def); }
@@ -54,11 +172,36 @@ function cname(uid) { var d = Dd(uid); return d.name; }
 /* ---------------- boot ---------------- */
 function boot() {
   renderStart();
-  el('start-hotseat').onclick = function () { mode = 'hotseat'; isGuest = false; newMatch(); };
-  el('start-ai').onclick = function () { mode = 'ai'; isGuest = false; newMatch(); };
-  el('start-guest').onclick = function () { mode = 'ai'; isGuest = true; newMatch(); }; // guest: default deck vs AI
+  loadSettings();
+  // Play flow: mode first, then deck pick (deck buttons start the match).
+  el('start-hotseat').onclick = function () { pickDeckFor('hotseat', false); };
+  el('start-ai').onclick = function () { pickDeckFor('ai', false); };
+  el('start-guest').onclick = function () { pickDeckFor('ai', true); };
   el('start-login').onclick = function () { openAuthModal(); };
   el('start-report').onclick = function () { reportIssue('start screen'); };
+  // Traditional menu
+  el('menu-play').onclick = function () { showMenuPanel('menu-mode'); };
+  el('menu-collection').onclick = function () { showMenuPanel('menu-collection-panel'); refreshCollectionPanel(); };
+  el('menu-howto').onclick = function () { showMenuPanel('menu-howto-panel'); };
+  el('menu-settings').onclick = function () { showMenuPanel('menu-settings-panel'); };
+  el('menu-replay').onclick = function () { runOpening(); };
+  var backs = document.querySelectorAll('.menu-back');
+  for (var i = 0; i < backs.length; i++) {
+    (function (b) { b.onclick = function () { showMenuPanel(b.getAttribute('data-back')); }; })(backs[i]);
+  }
+  // Deck pick
+  wireDeckPick(el('deck-pick-a'), 'cult');
+  wireDeckPick(el('deck-pick-b'), 'board');
+  // Settings toggles
+  el('setting-sound').onchange = function () { saveSettings(); };
+  el('setting-motion').onchange = function () { saveSettings(); applySettings(); };
+  // Opening sequence: skip button, tap/click/keypress to advance.
+  el('opening-skip').onclick = function (e) { e.stopPropagation(); finishOpening(); };
+  el('opening').addEventListener('click', function () { advanceOpening(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Tab' || !openingBeat) return;
+    advanceOpening();
+  });
   var lr = el('loader-report');
   if (lr) lr.onclick = function () { reportIssue('loader error'); };
   // auth modal wiring
@@ -72,6 +215,7 @@ function boot() {
   el('popup-info').onclick = togglePopupInfo;
   if (window.MYTHOS_FIREBASE) window.MYTHOS_FIREBASE.onReady(refreshMemberBadge);
   hideLoader();
+  runOpening();
 }
 function newMatch() {
   setupDone = false; blockSel = null;
@@ -91,7 +235,83 @@ function newMatch() {
 function renderStart() {
   el('deck-a-name').textContent = DATA.decks.cult.name;
   el('deck-b-name').textContent = DATA.decks.board.name;
+  el('deck-a-desc').textContent = DATA.decks.cult.desc;
+  el('deck-b-desc').textContent = DATA.decks.board.desc;
   refreshMemberBadge();
+}
+
+/* ---------------- traditional menu ---------------- */
+var MENU_PANELS = ['menu-main', 'menu-mode', 'menu-decks', 'menu-collection-panel', 'menu-howto-panel', 'menu-settings-panel'];
+function showMenuPanel(id) {
+  MENU_PANELS.forEach(function (pid) {
+    var n = el(pid); if (n) n.style.display = pid === id ? '' : 'none';
+  });
+}
+var pendingMode = 'ai';
+var pendingGuest = false;
+function pickDeckFor(m, guest) {
+  pendingMode = m; pendingGuest = !!guest;
+  updateDeckNote();
+  showMenuPanel('menu-decks');
+}
+function updateDeckNote() {
+  var who = pendingMode === 'hotseat' ? 'Player 1' : 'You';
+  el('deck-note').textContent = who + ' picks a deck — the other side gets the other one.';
+}
+function wireDeckPick(node, key) {
+  if (!node) return;
+  node.onclick = function () { startPickedDeck(key); };
+  node.onkeydown = function (e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startPickedDeck(key); }
+  };
+}
+function startPickedDeck(key) {
+  var other = key === 'cult' ? 'board' : 'cult';
+  deckChoice = [key, other];
+  mode = pendingMode; isGuest = pendingGuest;
+  newMatch();
+}
+function refreshCollectionPanel() {
+  var body = el('collection-body');
+  if (!body) return;
+  var FB = window.MYTHOS_FIREBASE;
+  if (!FB || FB.isAnonymous()) {
+    body.innerHTML = '<p>Sign in as a member to see your owned cards. Guest collections are not stored yet.</p>';
+    return;
+  }
+  body.innerHTML = '<p>Loading your collection…</p>';
+  FB.getCollection().then(function (cards) {
+    if (!cards || !cards.length) {
+      body.innerHTML = '<p>No cards owned yet. (If you are a member and this looks wrong, you may be offline.)</p>';
+      return;
+    }
+    body.innerHTML = '<p>' + cards.length + ' card entries owned.</p><ul class="collection-list">' +
+      cards.slice(0, 60).map(function (c) {
+        return '<li>' + esc(String(c.cardId)) + ' · ' + esc(String(c.edition)) + ' ×' + (c.quantity || 1) + '</li>';
+      }).join('') + '</ul>';
+  }, function () {
+    body.innerHTML = '<p>Could not load your collection (offline?).</p>';
+  });
+}
+
+/* ---------------- settings ---------------- */
+function loadSettings() {
+  try {
+    if (el('setting-sound')) el('setting-sound').checked = localStorage.getItem('mythos_sound') !== 'off';
+    if (el('setting-motion')) el('setting-motion').checked = localStorage.getItem('mythos_reduce_motion') === '1';
+  } catch (e) {}
+  applySettings();
+}
+function saveSettings() {
+  try {
+    localStorage.setItem('mythos_sound', el('setting-sound').checked ? 'on' : 'off');
+    localStorage.setItem('mythos_reduce_motion', el('setting-motion').checked ? '1' : '0');
+  } catch (e) {}
+}
+function applySettings() {
+  var reduce = false;
+  try { reduce = localStorage.getItem('mythos_reduce_motion') === '1'; } catch (e) {}
+  document.body.classList.toggle('reduce-motion', reduce);
 }
 
 /* ---------------- member auth modal + badge ---------------- */
@@ -303,12 +523,20 @@ function playerZoneHTML(pi, isFoe) {
   return h;
 }
 
-function statLine(uid) {
+function statParts(uid) {
   var d = Dd(uid), it = S.inst[uid], parts = [];
   if (d.type === 'Character') parts.push('Cost ' + d.cost, 'Ctl ' + E.effControl(S, uid), 'San ' + it.psan + '/' + it.maxPsan);
   if (d.type === 'Abomination') parts.push('Cost ' + d.cost, 'P ' + E.effPower(S, uid), 'F ' + E.effFlesh(S, uid), 'Upk ' + E.effUpkeep(S, uid));
   if (d.cost != null && d.type !== 'Character' && d.type !== 'Abomination') parts.push('Cost ' + d.cost);
-  return parts.join(' · ');
+  return parts;
+}
+function statLine(uid) { return statParts(uid).join(' · '); }
+/* HTML version: each stat is one unbreakable span, so captions wrap only
+   between stats, never in the middle of one. */
+function statLineHTML(uid) {
+  return statParts(uid).map(function (p) {
+    return '<span class="stat">' + esc(p) + '</span>';
+  }).join('<span class="stat-sep"> · </span>');
 }
 
 /* 3D flip-card wrapper: front face = card art, back face = card back.
@@ -531,7 +759,7 @@ function boardCardHTML(uid, isFoe) {
   if (S.phase === 'attack' && S.attackers.some(function (a) { return a.uid === uid; })) cls += ' attacking';
   if (S.blockers && Object.keys(S.blockers).some(function (k) { return S.blockers[k] === uid; })) cls += ' blocking';
   var front = '<img src="' + imgFor(uid) + '" alt="' + esc(d.name) + '">' +
-    '<div class="bstats">' + esc(statLine(uid)) + '</div>' +
+    '<div class="bstats">' + statLineHTML(uid) + '</div>' +
     (it.feral ? '<div class="flag">FERAL</div>' : '') +
     (it.psan <= 0 && d.type === 'Character' ? '<div class="flag">BURNED OUT</div>' : '') +
     (it.asleepUntil >= S.turn ? '<div class="flag">ASLEEP</div>' : '');
@@ -561,7 +789,8 @@ function handCardHTML(uid) {
     ? '<button class="playbtn" data-play="' + uid + '" title="Play now" aria-label="Play ' + esc(d.name) + ' now">▶</button>'
     : '';
   return flipWrap(uid, 'hand',
-    '<img src="' + imgFor(uid) + '" alt="' + esc(d.name) + '" title="' + esc(d.name) + '">',
+    '<img src="' + imgFor(uid) + '" alt="' + esc(d.name) + '" title="' + esc(d.name) + '">' +
+    '<div class="bstats">' + statLineHTML(uid) + '</div>',
     cls + (playable ? ' playable' : ''), playBtn);
 }
 

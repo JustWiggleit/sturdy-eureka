@@ -84,9 +84,11 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 }
 .hcard.playable img { border-color: var(--gold); box-shadow: 0 0 10px rgba(201,162,39,.45); }
 .hcard.sel img { outline: 3px solid var(--gold); }
-.bcard .bstats {
+.bcard .bstats, .hcard .bstats {
   font-size: 11px; color: var(--dim); text-align: center; margin-top: 2px; max-width: var(--card-w);
 }
+/* a stat never splits mid-stat; wrapping happens only at the · separators */
+.bstats .stat { white-space: nowrap; }
 .bcard.feral img { border: 2px solid var(--blood); filter: saturate(1.4); }
 .bcard.burned img { filter: grayscale(.7) brightness(.7); }
 .bcard.asleep img { filter: blur(1px) brightness(.75); }
@@ -131,7 +133,7 @@ img.facedown { filter: brightness(.95); }
 #detail-body { display: flex; gap: 18px; flex-wrap: wrap; }
 #detail-body img.zoomable { width: min(300px, 70vw); border-radius: 10px; cursor: zoom-in; }
 .dinfo { flex: 1; min-width: 220px; }
-.dinfo h3 { margin: 0 0 2px; color: var(--gold); }
+.dinfo h3 { margin: 0 0 2px; color: var(--gold); padding-right: 30px; }
 .dtitle { color: var(--dim); font-style: italic; font-size: 14px; }
 .dtype { font-size: 13px; color: #9fd4ff; margin: 6px 0; }
 .drules { font-size: 15px; line-height: 1.45; }
@@ -189,6 +191,10 @@ img.facedown { filter: brightness(.95); }
   .pzone.me { transform: none; }
   button { font-size: 13px; padding: 8px 12px; min-height: 40px; }
   .mode-btns button { font-size: 16px; padding: 12px 20px; }
+  /* portrait fixes: smaller stat captions; turn header on one line */
+  .bcard .bstats, .hcard .bstats { font-size: 10px; }
+  .topbtns { order: 2; }
+  .turn-info { flex: 1 1 100%; order: 3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 }
 
 /* ---- mobile landscape: short height, compact everything ----
@@ -389,7 +395,7 @@ img.facedown { filter: brightness(.95); }
   max-width: 420px; width: 100%; gap: 0;
 }
 .popup-modal .x { position: absolute; top: 8px; right: 8px; }
-#popup-msg { font-size: 16px; line-height: 1.5; padding: 6px 4px; }
+#popup-msg { font-size: 16px; line-height: 1.5; padding: 6px 34px 6px 4px; }
 #popup-msg h3 { margin: 0 0 8px; color: var(--gold); font-size: 19px; }
 #popup-msg p { margin: 8px 0; }
 .popup-btns { display: flex; gap: 12px; justify-content: center; margin-top: 16px; }
@@ -451,3 +457,100 @@ body.dragging .pzone.me .discardpile.drop-over {
 
 /* (existing toast styles retained below for transient status only) */
 @media (max-width: 480px) { .member-chip { display: none; } }
+
+/* ============================================================================
+ * Opening sequence + traditional menu (splash-menu-portrait-fixes)
+ * ========================================================================== */
+
+/* ---- opening overlay ---- */
+#opening {
+  position: fixed; inset: 0; z-index: 5000;
+  background: #0a0a0f; color: var(--ink);
+  display: flex; align-items: center; justify-content: center;
+  text-align: center;
+  transition: opacity .5s ease;
+}
+#opening.opening-fade { opacity: 0; }
+.opening-beat {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  animation: beatIn .45s ease;
+}
+@keyframes beatIn { from { opacity: 0; } to { opacity: 1; } }
+.opening-skip {
+  position: absolute; right: 16px; bottom: 16px; z-index: 5;
+}
+.skip-btn {
+  background: transparent; border-color: var(--dim); color: var(--dim);
+  font-size: 14px; padding: 8px 14px;
+}
+/* beat 1: MYTHOS presents — card art backdrop, darkened */
+.presents-art {
+  position: absolute; inset: 0;
+  background: linear-gradient(rgba(11,11,16,.78), rgba(11,11,16,.82)),
+    url('assets/cards/001.webp') center / cover no-repeat;
+}
+.presents-word { position: relative; }
+.presents-word h1 {
+  font-size: clamp(40px, 9vw, 64px); letter-spacing: .28em; margin: 0; color: var(--gold);
+  text-shadow: 0 0 24px #6a4a10;
+}
+.presents-sub {
+  font-style: italic; color: var(--dim);
+  font-size: clamp(20px, 4vw, 26px);
+  letter-spacing: 6px; margin-top: 6px;
+}
+/* beat 2: loading — reuses .loader-inner; honest bar + tips */
+.loadbar {
+  width: min(360px, 80vw); height: 10px; margin: 18px auto 10px;
+  background: #1b1b26; border: 1px solid var(--gold); border-radius: 6px;
+  overflow: hidden;
+}
+#loadbar-fill {
+  height: 100%; width: 0%;
+  background: var(--gold);
+  transition: width .25s ease;
+}
+#load-step { color: var(--dim); font-size: 13px; margin: 4px 0; }
+#load-tip { color: var(--ink); font-size: 14px; font-style: italic; margin: 8px 0; min-height: 20px; }
+.load-continue { color: var(--gold); font-size: 16px; letter-spacing: 2px; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+/* beat 3: Troll Squad Productions card */
+.troll-word h1 {
+  font-size: clamp(30px, 7vw, 56px); letter-spacing: .24em; margin: 0; color: var(--gold);
+  text-shadow: 0 0 24px #6a4a10;
+}
+.troll-sub { letter-spacing: 12px; color: var(--blood); font-size: clamp(15px, 3vw, 20px); margin-top: 6px; }
+
+/* ---- traditional menu ---- */
+.menu-list { display: flex; flex-direction: column; gap: 10px; max-width: 420px; margin: 26px auto 0; }
+.menu-btn {
+  font-size: 20px; padding: 14px 24px; text-align: center; width: 100%;
+}
+.menu-panel { max-width: 640px; margin: 26px auto 0; text-align: center; }
+.menu-panel h2 { color: var(--gold); letter-spacing: 4px; margin: 0 0 16px; }
+.menu-panel .howto { margin-top: 0; }
+.menu-back {
+  margin-top: 20px; background: transparent; border-color: var(--dim); color: var(--dim);
+}
+.menu-foot { margin-top: 22px; text-align: center; }
+.link-btn { background: transparent; border: none; color: var(--dim); font-size: 14px; text-decoration: underline; }
+.link-btn:hover { background: transparent; color: var(--ink); }
+.deck-note { color: var(--dim); font-style: italic; margin-top: 14px; min-height: 18px; }
+.deck-pickable { cursor: pointer; }
+.deck-pickable:hover { border-color: var(--ink); box-shadow: 0 0 14px rgba(201,162,39,.35); }
+.deck-pickable:focus { outline: 2px solid var(--gold); outline-offset: 2px; }
+.setting-row {
+  display: flex; align-items: center; gap: 10px; justify-content: center;
+  font-size: 16px; margin: 12px 0;
+}
+.setting-row input { width: 20px; height: 20px; accent-color: var(--gold); }
+.setting-note { color: var(--dim); font-size: 13px; font-style: italic; }
+.collection-list { text-align: left; display: inline-block; font-size: 14px; color: var(--dim); }
+.collection-list li { margin: 3px 0; }
+
+/* ---- reduce motion (settings toggle) ---- */
+body.reduce-motion .opening-beat,
+body.reduce-motion #opening,
+body.reduce-motion .spinner,
+body.reduce-motion .load-continue { animation: none !important; transition: none !important; }
