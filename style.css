@@ -90,6 +90,8 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 /* a stat never splits mid-stat; wrapping happens only at the · separators */
 .bstats .stat { white-space: nowrap; }
 .bcard.feral img { border: 2px solid var(--blood); filter: saturate(1.4); }
+/* damaged abomination: its stat line turns red so damage reads at a glance */
+.bcard.damaged .bstats { color: #ff9090; font-weight: bold; }
 .bcard.burned img { filter: grayscale(.7) brightness(.7); }
 .bcard.asleep img { filter: blur(1px) brightness(.75); }
 .bcard.attacking img { outline: 2px solid #ff7070; }
@@ -133,7 +135,7 @@ img.facedown { filter: brightness(.95); }
 #detail-body { display: flex; gap: 18px; flex-wrap: wrap; }
 #detail-body img.zoomable { width: min(300px, 70vw); border-radius: 10px; cursor: zoom-in; }
 .dinfo { flex: 1; min-width: 220px; }
-.dinfo h3 { margin: 0 0 2px; color: var(--gold); padding-right: 36px; }
+.dinfo h3 { margin: 0 0 2px; color: var(--gold); padding-right: 46px; }
 .dtitle { color: var(--dim); font-style: italic; font-size: 14px; }
 .dtype { font-size: 13px; color: #9fd4ff; margin: 6px 0; }
 .drules { font-size: 15px; line-height: 1.45; }
@@ -378,15 +380,18 @@ body.dragging .pzone.me .staging-slot.drop-over {
   display: flex; align-items: flex-start; gap: 10px;
   margin-top: 10px; padding-top: 8px; border-top: 1px dashed #3a3a4a;
 }
-.hand-hud .hand { border-top: none; margin-top: 0; padding-top: 0; flex: 1; justify-content: center; }
+.hand-hud .hand { border-top: none; margin-top: 0; padding-top: 0; padding-bottom: 12px; flex: 1; justify-content: center; }
 .hand-hud .discardpile, .hand-hud .deckpile { flex-shrink: 0; margin-top: 6px; }
 .hand-hud .discardpile { margin-left: 0; }
 /* fanned hand cards: inline arc wrappers (rotation set inline per card) */
 .fan { display: inline-block; transform-origin: 50% 120%; }
-/* palm sanity display: glowing oval chip under the fanned cards, slightly
-   overlapping the bottom edge of the hand row */
+/* palm sanity display: glowing oval chip under the fanned cards. It sits
+   BELOW the hand row with a clear gap — never overlapping card stat
+   captions (the old -10px pull-up covered the bottom row's stats). The
+   hand gets bottom padding too, so the fanned cards' 10px edge drop
+   can't reach the chip either. HUD representation only — no hand imagery. */
 .palm {
-  width: max-content; margin: -10px auto 6px; position: relative; z-index: 5;
+  width: max-content; margin: 8px auto 6px; position: relative; z-index: 5;
   text-align: center; padding: 4px 22px 5px; border-radius: 999px;
   background: radial-gradient(ellipse at center, #1c1430 0%, #0e0e16 75%);
   border: 1px solid var(--violet);
@@ -542,9 +547,12 @@ body.dragging .pzone.me .discardpile.drop-over {
   background: #0a0a0f; color: var(--ink);
   display: flex; align-items: center; justify-content: center;
   text-align: center;
-  transition: opacity .5s ease;
+  /* No transition here: the overlay must be fully opaque the moment it
+     appears. The fade applies ONLY when leaving (see .opening-fade) —
+     otherwise the menu / previous match shows through "MYTHOS presents"
+     during the half-second fade-in. */
 }
-#opening.opening-fade { opacity: 0; pointer-events: none; }
+#opening.opening-fade { opacity: 0; pointer-events: none; transition: opacity .5s ease; }
 .opening-beat {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;
@@ -629,3 +637,32 @@ body.reduce-motion #opening,
 body.reduce-motion .spinner,
 body.reduce-motion #loadbar-fill,
 body.reduce-motion .load-continue { animation: none !important; transition: none !important; }
+
+/* ---- report modal ---- */
+#report-modal {
+  position: fixed; inset: 0; background: rgba(0,0,0,.78); z-index: 80;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.report-modal { flex-direction: column; align-items: stretch; max-width: 480px; width: 100%; gap: 8px; }
+.report-modal h2 { margin: 0 24px 0 0; color: var(--gold); font-size: 20px; }
+.report-sub { color: var(--dim); font-size: 14px; margin: 0; }
+#report-body {
+  white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.45;
+  background: #0a0a0f; border: 1px solid #3a3a48; border-radius: 6px;
+  padding: 10px; margin: 0; max-height: 30vh; overflow-y: auto; text-align: left;
+}
+
+/* ---- detail modal on portrait phones: stack vertically ----
+ * At 540px the side-by-side layout overflows: the card takes ~75% and the
+ * detail text is squeezed into a sliver clipped off-screen. Stack the card
+ * on top and the details below, full width, with the action buttons sticky
+ * at the bottom so Close / Flip are always visible without scrolling. */
+#detail-body > h3 { padding-right: 46px; } /* leash / ritual choice headings clear the X */
+@media (max-width: 600px) and (orientation: portrait) {
+  #detail .modal { max-width: 94vw; padding: 12px; }
+  #detail-body { flex-direction: column; flex-wrap: nowrap; align-items: center; gap: 10px; width: 100%; }
+  #detail-body img.zoomable, .dcard .card3d-front img { width: min(220px, 62vw); }
+  .dinfo { min-width: 0; width: 100%; }
+  .dinfo h3 { padding-right: 46px; }
+  .dinfo .dbtns { position: sticky; bottom: 0; background: var(--panel); padding-top: 8px; z-index: 2; }
+}

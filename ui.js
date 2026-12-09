@@ -23,6 +23,11 @@ var REPORT_EMAIL = 'trollsquadproductions+technicalissues@gmail.com';
 var WIX_LOGIN_URL = 'https://thenamelesscompany.wixsite.com/mythos-1/membership';
 var isGuest = false;
 
+/* Report an issue: opens a visible in-app modal with diagnostics, instead
+   of navigating straight to mailto: — on devices with no mail app that
+   navigation silently does nothing, so the menu's Report button looked
+   dead. The modal offers "Open email app" (mailto:) and "Copy diagnostics". */
+var reportMailto = '';
 function reportIssue(context) {
   var errs = (window.__mythosErrors || []).join(' | ') || 'none captured';
   var body = 'What happened:\n\n\n--- diagnostics ---\n' +
@@ -31,10 +36,17 @@ function reportIssue(context) {
     'url: ' + location.href + '\n' +
     'time: ' + new Date().toISOString() + '\n' +
     'browser: ' + navigator.userAgent;
-  location.href = 'mailto:' + REPORT_EMAIL +
+  reportMailto = 'mailto:' + REPORT_EMAIL +
     '?subject=' + encodeURIComponent('MYTHOS issue report') +
     '&body=' + encodeURIComponent(body);
+  var b = el('report-body');
+  if (b) b.textContent = body;
+  var c = el('report-copy');
+  if (c) c.textContent = '⧉ Copy diagnostics';
+  var r = el('report-modal');
+  if (r) r.style.display = 'flex';
 }
+function closeReportModal() { var r = el('report-modal'); if (r) r.style.display = 'none'; }
 function hideLoader() {
   var l = el('loader'); if (l) l.style.display = 'none';
   var s = el('start-screen'); if (s) s.style.display = 'block';
@@ -151,6 +163,10 @@ function runLoadingBeat() {
     else {
       openingLoadDone = true;
       cont.style.display = 'block';
+      // Auto-advance shortly after Ready so the opening flows end-to-end
+      // with zero input. "Press to continue" still advances early — the
+      // tap clears this timer (openingClearTimers in advanceOpening).
+      openingLater(function () { if (openingBeat === 'loading') showOpeningBeat('troll'); }, 1350);
     }
   })();
   // Rotating gameplay tips while the bar runs.
@@ -209,6 +225,16 @@ function boot() {
   });
   var lr = el('loader-report');
   if (lr) lr.onclick = function () { reportIssue('loader error'); };
+  // report modal wiring
+  el('report-close').onclick = closeReportModal;
+  el('report-mail').onclick = function () { if (reportMailto) location.href = reportMailto; };
+  el('report-copy').onclick = function () {
+    var t = el('report-body').textContent;
+    function done(ok) { el('report-copy').textContent = ok ? 'Copied ✓' : 'Copy failed — select the text above'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(false); });
+    } else done(false);
+  };
   // auth modal wiring
   el('auth-close').onclick = closeAuthModal;
   el('auth-submit').onclick = submitAuth;
@@ -231,6 +257,7 @@ function quitToMenu() {
   if (!confirm('Quit to menu? The current match will be abandoned.')) return;
   drawQueue.length = 0;
   closePopup();
+  forceClearOverlays();
   S = null;
   el('game-screen').style.display = 'none';
   el('start-screen').style.display = 'block';
@@ -241,6 +268,7 @@ function newMatch() {
   seenPhasePopups = {}; lastPhaseKey = null;
   drawQueue.length = 0; drawAnimating = false;
   closePopup();
+  forceClearOverlays();
   var decks = [DATA.decks[deckChoice[0]].cards.slice(), DATA.decks[deckChoice[1]].cards.slice()];
   S = E.newGame(decks, { mode: mode, names: [DATA.decks[deckChoice[0]].name, DATA.decks[deckChoice[1]].name] });
   if (mode === 'ai' && AI.mulliganDecision(S, 1)) E.mulligan(S, 1);
@@ -573,7 +601,12 @@ function playerZoneHTML(pi, isFoe) {
 function statParts(uid) {
   var d = Dd(uid), it = S.inst[uid], parts = [];
   if (d.type === 'Character') parts.push('Cost ' + d.cost, 'Ctl ' + E.effControl(S, uid), 'San ' + it.psan + '/' + it.maxPsan);
-  if (d.type === 'Abomination') parts.push('Cost ' + d.cost, 'P ' + E.effPower(S, uid), 'F ' + E.effFlesh(S, uid), 'Upk ' + E.effUpkeep(S, uid));
+  // Flesh shows current/max (not base): a damaged creature must look
+  // damaged on the card itself, not just in the log.
+  if (d.type === 'Abomination') {
+    var maxF = E.effFlesh(S, uid), curF = maxF - (it.dmg || 0);
+    parts.push('Cost ' + d.cost, 'P ' + E.effPower(S, uid), 'F ' + curF + '/' + maxF, 'Upk ' + E.effUpkeep(S, uid));
+  }
   if (d.cost != null && d.type !== 'Character' && d.type !== 'Abomination') parts.push('Cost ' + d.cost);
   return parts;
 }
@@ -816,6 +849,7 @@ function boardCardHTML(uid, isFoe) {
   var it = S.inst[uid], d = Dd(uid);
   var cls = 'bcard' + (it.feral ? ' feral' : '') + (it.psan <= 0 && d.type === 'Character' ? ' burned' : '') +
     (it.asleepUntil >= S.turn ? ' asleep' : '') +
+    (d.type === 'Abomination' && (it.dmg || 0) > 0 ? ' damaged' : '') +
     (d.type === 'Abomination' ? ' standee' : '');
   if (S.phase === 'attack' && S.attackers.some(function (a) { return a.uid === uid; })) cls += ' attacking';
   if (S.blockers && Object.keys(S.blockers).some(function (k) { return S.blockers[k] === uid; })) cls += ' blocking';
@@ -1120,7 +1154,7 @@ function leashModal(uid, chk) {
     if (!r.ok) popUp(esc(r.error), 'leash');
     closeDetail(); return afterAction();
   }
-  var h = '<h3>Leash ' + esc(cname(uid)) + ' to…</h3><div class="dbtns">';
+  var h = '<h3>Leash ' + esc(cname(uid)) + ' to:</h3><div class="dbtns">';
   opts.forEach(function (o, i) {
     h += '<button data-i="' + i + '">' + esc(cname(o.char)) + (o.foe ? ' (ENEMY — infiltration)' : '') + ' [' + E.freeControl(S, o.char) + ' free]</button>';
   });
@@ -1365,7 +1399,18 @@ function aiStep() {
       if (!ta.ok) popUp(esc(ta.error), 'attack'); else if (ta.tally) toast(ta.tally);
     }
   }
-  else if (S.phase === 'defend') { /* AI is the attacker here; the human defends via the UI */ }
+  else if (S.phase === 'defend') {
+    // AI is the attacker here; the human defends via the UI. Show the
+    // prompt once, then STOP: no refresh, so the board isn't re-rendered
+    // every 500ms while the human thinks (that re-render storm ate taps
+    // and kept the game visually churning during Defend). The AI loop
+    // restarts when the human advances the phase (refresh -> maybeAI).
+    if (S.attackers.length && !S._defendPopupShown) {
+      S._defendPopupShown = true;
+      popUp('The enemy attacks! <b>Assign your blockers</b>, then continue to Resolve.', 'defend');
+    }
+    return;
+  }
   else if (S.phase === 'resolve') {
     if (!S._aiResDone) {
       S._aiResDone = true;
@@ -1386,12 +1431,6 @@ function aiStep() {
     AI.assignBlockers(S, aiIdx);
     refresh();
   }
-  // if AI declared attackers, the human assigns blockers via board clicks, then resolves
-  // (show once per defend phase — not on every aiStep tick)
-  if (S.phase === 'defend' && S.active === aiIdx && S.attackers.length && !S._defendPopupShown) {
-    S._defendPopupShown = true;
-    popUp('The enemy attacks! <b>Assign your blockers</b>, then continue to Resolve.', 'defend');
-  }
   // reset the flag when leaving defend phase
   if (S.phase !== 'defend') S._defendPopupShown = false;
 }
@@ -1404,10 +1443,13 @@ function renderLog() {
 }
 
 function renderGameOver() {
+  var me = meIndex(), foe = 1 - me;
   el('board').innerHTML = '<div class="setup-box"><h1>' + (S.winner === 0 && mode === 'ai' ? 'YOU WIN' : S.winner === 1 && mode === 'ai' ? 'THE AI WINS' : esc(S.players[S.winner].name) + ' WINS') + '</h1>' +
     '<p>' + esc(S.winReason) + '</p>' +
-    '<p>Turns: ' + S.turn + '</p>' +
-    '<button onclick="location.reload()">Play again</button></div>';
+    '<p>Turns: ' + S.turn + ' · Final sanity — ' + esc(S.players[me].name) + ': ' + S.players[me].sanity + ' · ' + esc(S.players[foe].name) + ': ' + S.players[foe].sanity + ' · Rituals: ' + S.players[me].ritualsDone.length + '/3</p>' +
+    '<button id="btn-again">Play again</button> <button id="btn-gameover-menu">Menu</button></div>';
+  el('btn-again').onclick = function () { location.reload(); };
+  el('btn-gameover-menu').onclick = function () { quitToMenu(); };
   renderLog();
 }
 
@@ -1466,11 +1508,33 @@ var PHASE_INTRO = {
   resolve: 'Resolve — hit <b>⚔ Resolve combat</b> to apply damage and outcomes.',
   end: 'End phase — discard down to 7 cards, then end your turn.'
 };
+/* Force-clear any stale modal/backdrop. Called whenever the phase or turn
+   changes, so no instructional popup or detail modal can survive into the
+   next phase. This was a real soft-lock: a timed-out blocker notice left
+   the game unclickable until reload (all controls reported as covered by
+   an overlay). The pending-decision box is NOT cleared here — renderPending()
+   re-renders it on every refresh anyway, so it self-heals. */
+function forceClearOverlays() {
+  clearTimeout(popupTimer);
+  popupShowingInfo = false;
+  ['popup', 'detail', 'zoom', 'auth-modal'].forEach(function (id) {
+    var n = el(id); if (n) n.style.display = 'none';
+  });
+  if (dragState) cleanupDrag();
+  // belt and braces: both of these remove themselves, but a lost drop or
+  // interrupted animation must never leave a click-eating element behind
+  document.querySelectorAll('.drag-ghost, .draw-fly').forEach(function (n) {
+    if (n.parentNode) n.parentNode.removeChild(n);
+  });
+}
+
 function maybePhasePopup() {
   if (!S || S.winner != null) return;
   var key = S.turn + ':' + S.active + ':' + S.phase;
   if (key === lastPhaseKey) return;
   lastPhaseKey = key;
+  // Phase changed: no stale modal/backdrop may survive into the new phase.
+  forceClearOverlays();
   if (seenPhasePopups[S.phase] || !PHASE_INTRO[S.phase]) return;
   seenPhasePopups[S.phase] = true;
   // During AI turns the pop-up auto-dismisses (see popUp); on the human's

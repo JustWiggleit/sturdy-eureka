@@ -200,6 +200,19 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
+<div id="report-modal" style="display:none">
+  <div class="modal report-modal">
+    <button id="report-close" class="x">✕</button>
+    <h2>⚠ Report an issue</h2>
+    <p class="report-sub">Describe what happened in your email, or copy the diagnostics below. If your device has no mail app set up, the email button may do nothing — copying works everywhere.</p>
+    <pre id="report-body"></pre>
+    <div class="dbtns">
+      <button id="report-mail">✉ Open email app</button>
+      <button id="report-copy">⧉ Copy diagnostics</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" style="display:none"></div>
 
 <div id="popup" style="display:none">
