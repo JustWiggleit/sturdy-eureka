@@ -184,6 +184,7 @@ img.facedown { filter: brightness(.95); }
  * spacing — so rotating or resizing can't break the game. */
 :root {
   --card-w: clamp(84px, 11vw, 128px);
+  --staging-w: calc(var(--card-w) * 0.62); /* slim staging cards: 62% of a board card */
   --card-gap: 8px;
   --zone-pad: 10px;
   --font-scale: 1;
@@ -224,7 +225,6 @@ img.facedown { filter: brightness(.95); }
   .bcard.standee { transform: none; }
   .hand-hud { gap: 6px; }
   .palm-num { font-size: 20px; }
-  .staging-slot { height: calc(var(--card-w) * 1.3); }
 }
 
 /* ---- portrait up to 600px: stat captions + turn header ----
@@ -393,16 +393,33 @@ img.facedown { filter: brightness(.95); }
     radial-gradient(ellipse at center, rgba(122,95,168,.16) 0%, rgba(122,95,168,.05) 45%, transparent 70%),
     #0e0e16;
 }
-/* staging row: five glowing empty slots between arena and hand HUD */
-.staging { margin-top: 10px; }
-.staging-label { font-size: 11px; letter-spacing: 4px; color: var(--dim); margin-bottom: 6px; }
-.staging-slots { display: flex; gap: var(--card-gap); }
+/* combined battlefield: one arena frame, foe half on top, player half
+   below, separated by a dashed divider. Cards sit here once actively in
+   play; newly summoned creatures wait in the slim staging row first. */
+.field-half { min-height: 60px; }
+.field-sublabel { font-size: 11px; letter-spacing: 3px; color: var(--dim); margin-bottom: 6px; text-align: center; }
+.foe-half .field-sublabel { color: #ff9090; }
+.me-half .field-sublabel { color: var(--gold); }
+.field-divider { border-top: 1px dashed #4a4a6a; margin: 10px 0; }
+/* staging row: five slim glowing slots. A filled slot holds a compact
+   card (62% of board width) with its SICK marker; an empty slot stays a
+   dashed outline. The row is deliberately short — the battlefield above
+   it gets the vertical space. */
+.staging { margin-top: 8px; }
+.staging-label { font-size: 11px; letter-spacing: 4px; color: var(--dim); margin-bottom: 4px; }
+.staging-slots { display: flex; gap: var(--card-gap); align-items: flex-start; }
 .staging-slot {
-  flex: 1; max-width: calc(var(--card-w) + 16px);
-  height: calc(var(--card-w) * 1.35);
+  flex: 1; max-width: calc(var(--staging-w) + 16px);
+  height: calc(var(--staging-w) * 1.4 + 26px);
   border: 1px dashed #4a4a6a; border-radius: 8px;
   background: rgba(122,95,168,.06);
 }
+.staging-slot.filled { border-style: solid; background: transparent; padding: 0; display: flex; align-items: flex-start; justify-content: center; }
+.staging .bcard { width: var(--staging-w); }
+.staging .bcard img { width: var(--staging-w); }
+.staging .bcard .bstats { font-size: 9px; max-width: var(--staging-w); }
+.staging .bcard .flag { font-size: 8px; padding: 1px 4px; }
+.staging .staging-back { width: 100%; aspect-ratio: 5 / 7; object-fit: cover; border-radius: 4px; }
 body.dragging .pzone.me .staging-slot { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(201,162,39,.35); }
 body.dragging .pzone.me .staging-slot.drop-over {
   border-color: #9fe870; box-shadow: 0 0 18px rgba(159,232,112,.5);
@@ -528,10 +545,10 @@ body.dragging .pzone.me .staging-slot.drop-over {
 body.dragging { overflow: hidden; }
 body.dragging .card3d { cursor: grabbing; }
 /* drop-target highlighting while dragging */
-body.dragging .pzone.me .field {
+body.dragging #battlefield {
   border-color: var(--gold); box-shadow: 0 0 0 2px rgba(201,162,39,.35);
 }
-body.dragging .pzone.me .field.drop-over {
+body.dragging #battlefield.drop-over {
   border-color: #9fe870; box-shadow: 0 0 18px rgba(159,232,112,.5);
   background: #12200f;
 }

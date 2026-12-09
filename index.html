@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MYTHOS: Hostile Takeover — Play the Beta">
 <meta name="twitter:description" content="A horror card battler where middle management is literal. Play free in your browser.">
-<link rel="stylesheet" href="style.css?v=round4">
+<link rel="stylesheet" href="style.css?v=round5">
 <script>
 /* Early error trap: runs before game scripts. Any load failure surfaces the
    loader's Report button instead of a dead page. */
@@ -147,7 +147,8 @@ window.addEventListener('unhandledrejection', function (e) {
       <li>Each player starts at <b>40 sanity</b> — it's your life <i>and</i> your currency.</li>
       <li>Win by breaking the enemy to 0 sanity, completing <b>3 rituals</b>, or decking them out.</li>
       <li>Turn: <b>Draw → Upkeep → Main → Attack → Defend → Resolve → End</b>. Use <b>Next phase →</b> to advance.</li>
-      <li><b>Main:</b> click a card in hand for Play / Set trap / Ritual / Ability options — tap the <b>▶</b> button to play it instantly, or <b>long-press and drag</b> it to your field.</li>
+      <li><b>Main:</b> click a card in hand for Play / Set trap / Ritual / Ability options — tap the <b>▶</b> button to play it instantly, or <b>long-press and drag</b> it to your field or a staging slot.</li>
+      <li><b>Staging:</b> new creatures enter <b>staging</b> first — summoning-sick until they advance to the battlefield at the start of your next turn. Staging holds at most 5.</li>
       <li><b>Upkeep:</b> pay each abomination or it goes <b>feral</b> and eats <i>your</i> sanity.</li>
       <li><b>Attack:</b> click your abominations to declare attackers (click again to stand down), then <b>Next phase →</b>.</li>
       <li><b>Defend:</b> the defender clicks one of their creatures, then the attacker it blocks, then <b>Next phase →</b>.</li>
@@ -155,7 +156,7 @@ window.addEventListener('unhandledrejection', function (e) {
       <li><b>Characters</b> never attack but can block. At 0 personal sanity they <b>burn out</b> — prime ritual fuel.</li>
       <li><b>Asleep</b> characters can't attack, block, or use abilities until they wake — but they still provide <b>Control</b> for leashes.</li>
       <li><b>Rituals</b> need a ritual site (Altar/Grove) + a burned-out character sacrificed. One per turn.</li>
-      <li><b>Double-click</b> any card image to zoom it. <b>Long-press and drag</b> a hand card to your field to play it, or to the discard pile. Use the <b>Flip</b> button in a card's detail view to turn it over.</li>
+      <li><b>Double-click</b> any card image to zoom it. <b>Long-press and drag</b> a hand card to your field or a staging slot to play it, or to the discard pile. Use the <b>Flip</b> button in a card's detail view to turn it over.</li>
     </ul>
   </details>
     <button class="menu-back" data-back="menu-main">← Back to menu</button>
@@ -238,17 +239,17 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
-<script src="data.js?v=round4"></script>
-<script src="engine.js?v=round4"></script>
-<script src="ai.js?v=round4"></script>
-<script src="net.js?v=round4"></script>
-<script src="ui.js?v=round4"></script>
+<script src="data.js?v=round5"></script>
+<script src="engine.js?v=round5"></script>
+<script src="ai.js?v=round5"></script>
+<script src="net.js?v=round5"></script>
+<script src="ui.js?v=round5"></script>
 <!-- Firebase (identity, collections, stats). Fails soft to offline mode. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=round4"></script>
-<script src="firebase.js?v=round4"></script>
+<script src="firebase-config.js?v=round5"></script>
+<script src="firebase.js?v=round5"></script>
 <script>
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE_CONFIG) {
     window.MYTHOS_FIREBASE.init(window.MYTHOS_FIREBASE_CONFIG);

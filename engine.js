@@ -36,6 +36,7 @@ function mkPlayer(name) {
     name: name, sanity: 40,
     deck: [], hand: [], discard: [], removed: [],
     chars: [], aboms: [], locs: [], arts: [], effs: [],
+    staging: [],         // creatures waiting to enter play (summoning-sick)
     traps: [],            // face-down trap instances (hidden from foe)
     ritualsDone: [],      // card ids of completed rituals
     shield: 0,            // Poison Pill: sanity redirected to foe
@@ -188,6 +189,14 @@ function freeControl(st, charUid) {
   for (var i = 0; i < a.length; i++) {
     var ab = st.inst[a[i]];
     if (ab.leashedTo === charUid) used += (D(ab.def).leash || 0);
+  }
+  // Staging abominations already hold their leash (assigned when summoned),
+  // so they consume Control while they wait — otherwise a character could
+  // be over-leashed several times over before anything advances.
+  var sg = st.players[p].staging;
+  for (var j = 0; j < sg.length; j++) {
+    var sab = st.inst[sg[j]];
+    if (sab.leashedTo === charUid) used += (D(sab.def).leash || 0);
   }
   if (ch.def === 52) extra = 1; // Pax: one additional abomination
   return effControl(st, charUid) + extra - used;
@@ -347,26 +356,45 @@ function removeFromBoard(st, it) {
     var i = pl[z].indexOf(it.uid);
     if (i >= 0) pl[z].splice(i, 1);
   });
+  // Defensive: a card leaving play from staging (a handler's abomination
+  // reassigned away, a ritual fuel check) must leave the staging list too.
+  var si = pl.staging.indexOf(it.uid);
+  if (si >= 0) pl.staging.splice(si, 1);
+}
+
+/* An abomination whose handler left play needs a new handler with free
+ * Control. Board abominations go feral if none exists; staging ones cannot
+ * be feral (they have not entered play yet), so they wait unleashed and
+ * advance that way instead. */
+function reassignOrphanAbom(st, abUid, p) {
+  var ab = st.inst[abUid], placed = false;
+  var cs = st.players[p].chars;
+  for (var i = 0; i < cs.length && !placed; i++) {
+    if (freeControl(st, cs[i]) >= (D(ab.def).leash || 0)) { ab.leashedTo = cs[i]; placed = true; }
+  }
+  if (!placed) {
+    if (ab.zone === 'board') goFeral(st, abUid, 'handler sacrificed');
+    else {
+      ab.leashedTo = null;
+      log(st, cname(st, abUid) + "'s handler is gone — it waits in staging unleashed.");
+    }
+  }
 }
 
 // sacrifice a burned-out character (ritual fuel). Its abominations: reassign or feral.
 function sacrificeChar(st, uid, why) {
   var it = st.inst[uid], p = it.controller;
-  // find its abominations
-  var mine = st.players[p].aboms.filter(function (a) { return st.inst[a].leashedTo === uid; });
   removeFromBoard(st, it);
   it.zone = 'removed';
   st.players[it.owner].removed.push(uid);
   log(st, cname(st, uid) + ' is sacrificed' + (why ? ' (' + why + ')' : '') + '.');
-  mine.forEach(function (a) {
-    var ab = st.inst[a];
-    var placed = false;
-    var cs = st.players[p].chars;
-    for (var i = 0; i < cs.length && !placed; i++) {
-      if (freeControl(st, cs[i]) >= (D(ab.def).leash || 0)) { ab.leashedTo = cs[i]; placed = true; }
-    }
-    if (!placed) goFeral(st, a, 'handler sacrificed');
-  });
+  // Its abominations — on the board AND waiting in staging — need a new
+  // handler, or they go feral (board) / wait unleashed (staging).
+  var mine = st.players[p].aboms.filter(function (a) { return st.inst[a].leashedTo === uid; })
+    .concat(st.players[p].staging.filter(function (a) {
+      return st.inst[a].leashedTo === uid && D(st.inst[a].def).type === 'Abomination';
+    }));
+  mine.forEach(function (a) { reassignOrphanAbom(st, a, p); });
 }
 
 function goFeral(st, uid, why) {
@@ -520,6 +548,11 @@ function beginTurn(st) {
     if (it.noAbilUntil < st.turn && it.noAbilUntil !== -1) it.noAbilUntil = -1;
   });
   log(st, '—— Turn ' + st.turn + ': ' + pl.name + ' ——');
+  // Staging advances at the start of the owner's turn: the creatures they
+  // summoned last turn are no longer sick and join the fight. This runs
+  // after the justEntered reset above, so an advanced creature can attack
+  // this turn.
+  advanceStaging(st, st.active);
   st.phase = 'draw';
   enterPhase(st);
 }
@@ -808,6 +841,10 @@ MYTHOS.canPlay = function (st, pi, uid) {
   if (st.phase !== 'main' || st.active !== pi) return { ok: false, error: 'Play cards in your Main phase.' };
   var d = D(it.def), cost = playCost(st, pi, it.def);
   if (st.players[pi].sanity < cost) return { ok: false, error: 'Cannot afford (' + cost + ' sanity).' };
+  // Creatures wait in staging (max 5) before advancing to the battlefield.
+  if ((d.type === 'Character' || d.type === 'Abomination') && st.players[pi].staging.length >= 5) {
+    return { ok: false, error: 'Staging is full — wait for a card to advance.' };
+  }
   if (d.type === 'Abomination') {
     var opts = leashOptions(st, pi, it.def, uid);
     if (!opts.length) return { ok: false, error: 'No character with free Control to leash it.' };
@@ -824,7 +861,14 @@ function leashOptions(st, pi, defId, selfUid) {
   var out = [];
   var leash = D(defId).leash || 0;
   function consider(q, foe) {
-    st.players[q].chars.forEach(function (c) {
+    // A character can supervise an abomination the same turn both are
+    // summoned, whether the character is on the board or still waiting in
+    // staging — without this, no abomination could be played until a
+    // character had advanced (turn 3), and the opening would be dead.
+    var chars = st.players[q].chars.concat(st.players[q].staging.filter(function (u) {
+      return D(st.inst[u].def).type === 'Character';
+    }));
+    chars.forEach(function (c) {
       if (c === selfUid) return;
       if (defId === 33) { if (freeControl(st, c) > 0 || true) out.push({ char: c, foe: foe }); }
       else if (freeControl(st, c) >= leash) out.push({ char: c, foe: foe });
@@ -844,6 +888,47 @@ function payCost(st, pi, amt, what) {
 function moveToBoard(st, it, zone) {
   it.zone = 'board'; it.justEntered = true;
   st.players[it.controller][zone].push(it.uid);
+}
+
+/* Staging: a newly summoned creature waits here, summoning-sick, until the
+ * start of its owner's next turn. It cannot attack, block, pay upkeep, or
+ * be targeted while staging (every board check keys on zone === 'board'),
+ * and it does not count for board effects (Synergy Hound, hasAbom, ...).
+ * It DOES hold its leash from the moment it is summoned — freeControl
+ * counts staging abominations, so a character cannot be over-leashed
+ * while its creatures wait. */
+function moveToStaging(st, it) {
+  it.zone = 'staging'; it.justEntered = true;
+  st.players[it.controller].staging.push(it.uid);
+  log(st, cname(st, it.uid) + ' enters staging (summoning-sick until your next turn).');
+}
+
+/* Advance the owner's staging to the battlefield, in play order, at the
+ * start of their turn. Costs nothing and needs no click — the sickness
+ * clears with the advance. A creature whose handler left play while it
+ * waited keeps its leash only if the handler is still on the board;
+ * otherwise the leash snaps and it advances unleashed (it does not go
+ * feral — it has not entered play yet). */
+function advanceStaging(st, pi) {
+  var pl = st.players[pi];
+  if (!pl.staging.length) return;
+  var waiting = pl.staging.slice();
+  pl.staging = [];
+  waiting.forEach(function (uid) {
+    var it = st.inst[uid];
+    if (!it) return;
+    if (it.leashedTo) {
+      var handler = st.inst[it.leashedTo];
+      if (!handler || handler.zone !== 'board') {
+        log(st, cname(st, uid) + "'s handler is gone — its leash snaps as it advances.");
+        it.leashedTo = null;
+      }
+    }
+    it.zone = 'board'; it.justEntered = false;
+    if (D(it.def).type === 'Character') pl.chars.push(uid);
+    else pl.aboms.push(uid);
+    log(st, cname(st, uid) + ' advances from staging to the battlefield.');
+  });
 }
 
 function onEnter(st, it) {
@@ -910,7 +995,7 @@ function playCard(st, pi, uid, opts) {
   pl.hand.splice(pl.hand.indexOf(uid), 1);
 
   if (d.type === 'Character') {
-    moveToBoard(st, it, 'chars');
+    moveToStaging(st, it); // creatures wait in staging a turn
     onEnter(st, it);
   } else if (d.type === 'Abomination') {
     var leash = d.leash || 0;
@@ -927,7 +1012,7 @@ function playCard(st, pi, uid, opts) {
       }
       it.splitLeash = split.map(function (s) { return s.char; });
       it.leashedTo = split[0].char;
-      moveToBoard(st, it, 'aboms');
+      moveToStaging(st, it); // The Board waits in staging like any creature
     } else {
       var o = leashOptions(st, pi, it.def, uid).filter(function (x) { return x.char === opts.leashTo; })[0];
       if (!o) { pl.hand.push(uid); it.zone = 'hand'; pl.sanity += cost; return { ok: false, error: 'Choose a character to leash it to.' }; }
@@ -936,7 +1021,7 @@ function playCard(st, pi, uid, opts) {
         log(st, 'The Mole infiltrates ' + st.players[it.controller].name + "'s team.");
       }
       it.leashedTo = o.char;
-      moveToBoard(st, it, 'aboms');
+      moveToStaging(st, it); // abominations wait in staging a turn
     }
     onEnter(st, it);
   } else if (d.type === 'Action') {
@@ -969,17 +1054,16 @@ function resolveAction(st, pi, it, opts) {
     removeFromBoard(st, v);
     v.zone = 'discard'; st.players[v.owner].discard.push(opts.target);
     log(st, cname(st, opts.target) + ' is DOWNSIZED (destroyed).');
-    // its abominations: reassign or feral
-    st.players[v.controller].aboms.slice().forEach(function (a) {
-      var ab = st.inst[a];
-      if (ab.leashedTo === opts.target) {
-        var placed = false, cs = st.players[v.controller].chars;
-        for (var i = 0; i < cs.length && !placed; i++) {
-          if (freeControl(st, cs[i]) >= (D(ab.def).leash || 0)) { ab.leashedTo = cs[i]; placed = true; }
-        }
-        if (!placed) goFeral(st, a, 'handler downsized');
-      }
-    });
+    // its abominations — on the board AND waiting in staging — are
+    // reassigned to a handler with free Control, or go feral (board) /
+    // wait unleashed (staging).
+    st.players[v.controller].aboms.slice()
+      .concat(st.players[v.controller].staging.filter(function (a) {
+        return D(st.inst[a].def).type === 'Abomination';
+      }))
+      .forEach(function (a) {
+        if (st.inst[a].leashedTo === opts.target) reassignOrphanAbom(st, a, v.controller);
+      });
     // The Downsizer credit if our Downsizer... (action, not the abomination) — no credit
   }
 }

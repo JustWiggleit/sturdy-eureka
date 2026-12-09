@@ -547,9 +547,19 @@ function renderBoard() {
     '<button id="btn-menu">Menu</button>' +
     '<button id="btn-next">Next phase →</button></span></div>';
   h += '<div id="phase-banner">' + phaseBanner() + '</div>';
-  h += playerZoneHTML(foe, true);
+  // Foe zone: header, face-down hand, slim staging row (backs only).
+  h += '<div class="pzone foe">' + zoneHeadHTML(foe, true) + foeHandHTML(foe) + stagingHTML(foe, true) + '</div>';
+  // ONE combined battlefield: a single arena frame, foe cards on top,
+  // player cards below (dashed divider between). Cards sit here once they
+  // are actively in play; newly summoned creatures wait in staging first.
+  h += '<div id="battlefield" class="field arena"><div class="field-label">BATTLEFIELD</div>' +
+    '<div class="field-half foe-half"><div class="field-sublabel">ENEMY BATTLEFIELD</div>' + fieldCardsHTML(foe, true) + '</div>' +
+    '<div class="field-divider"></div>' +
+    '<div class="field-half me-half"><div class="field-sublabel">MAIN BATTLEFIELD</div>' + fieldCardsHTML(me, false) + '</div></div>';
   h += '<div id="midbar">' + midBarHTML() + '</div>';
-  h += playerZoneHTML(me, false);
+  // Player zone: header, slim staging row, hand HUD, palm sanity chip.
+  h += '<div class="pzone me">' + zoneHeadHTML(me, false) + stagingHTML(me, false) + handHUDHTML(me) + palmHTML(me) +
+    (S.phase === 'upkeep' && S.active === me ? upkeepHTML(me) : '') + '</div>';
   el('board').innerHTML = h;
   el('btn-log').onclick = function () { logOpen = !logOpen; el('log').style.display = logOpen ? 'block' : 'none'; };
   el('btn-restart').onclick = function () { if (confirm('Restart the match?')) location.reload(); };
@@ -563,7 +573,7 @@ function renderBoard() {
 function phaseBanner() {
   var p = S.active, n = esc(S.players[p].name);
   if (S.phase === 'upkeep') return n + ': pay or skip each abomination\'s upkeep. Unpaid goes <b>feral</b>.';
-  if (S.phase === 'main') return n + ': play cards, set traps, perform a ritual (1/turn), use abilities.';
+  if (S.phase === 'main') return n + ': play cards — new creatures wait in staging a turn — set traps, perform a ritual (1/turn), use abilities.';
   if (S.phase === 'attack') return n + ': declare attackers — click an abomination to toggle it in/out.';
   if (S.phase === 'defend') return esc(S.players[1 - p].name) + ': click one of your creatures, then the attacker it blocks.';
   if (S.phase === 'resolve') return 'Resolve combat — apply damage and outcomes, then continue.';
@@ -572,71 +582,97 @@ function phaseBanner() {
   return '';
 }
 
-function playerZoneHTML(pi, isFoe) {
+function deckpileHTML(pl) {
+  return '<span class="deckpile" title="Deck: ' + pl.deck.length + ' cards"><img class="dpile-img" src="' + DATA.cardBack + '" alt="deck"><span class="dpile-count">' + pl.deck.length + '</span></span>';
+}
+function discardHTML(pl) {
+  return '<span class="discardpile" title="Discard pile: ' + pl.discard.length + ' cards"><span class="dpile-label">🗑</span><span class="dpile-count">' + pl.discard.length + '</span></span>';
+}
+function zoneHeadHTML(pi, isFoe) {
   var pl = S.players[pi];
-  var deckpileHTML = '<span class="deckpile" title="Deck: ' + pl.deck.length + ' cards"><img class="dpile-img" src="' + DATA.cardBack + '" alt="deck"><span class="dpile-count">' + pl.deck.length + '</span></span>';
-  var discardHTML = '<span class="discardpile" title="Discard pile: ' + pl.discard.length + ' cards"><span class="dpile-label">🗑</span><span class="dpile-count">' + pl.discard.length + '</span></span>';
-  var h = '<div class="pzone' + (isFoe ? ' foe' : ' me') + '">';
   // Foe keeps the full header (sanity span, deck + discard piles). The
   // viewing player's header drops the sanity span and both piles — sanity
   // moves to the palm chip under the hand, piles to the hand HUD ends.
-  h += '<div class="phead"><b>' + esc(pl.name) + '</b>' +
-    (isFoe ? ' <span class="sanity">◈ ' + pl.sanity + ' sanity</span> ' + deckpileHTML + ' ' + discardHTML : '') +
+  return '<div class="phead"><b>' + esc(pl.name) + '</b>' +
+    (isFoe ? ' <span class="sanity">◈ ' + pl.sanity + ' sanity</span> ' + deckpileHTML(pl) + ' ' + discardHTML(pl) : '') +
     ' <span class="counts">Hand ' + (isFoe ? '🂠×' + pl.hand.length : pl.hand.length) + '</span>' +
     (pl.ritualsDone.length ? ' <span class="rituals">☽ ' + pl.ritualsDone.length + '/3</span>' : '') +
     (pl.shield ? ' <span class="shield">🛡' + pl.shield + '</span>' : '') + '</div>';
-  // ---- the playing field: a distinct, labeled zone (interactive in every phase)
-  h += '<div class="field arena"><div class="field-label">' + (isFoe ? 'ENEMY BATTLEFIELD' : 'MAIN BATTLEFIELD') + '</div><div class="field-cards">';
-  // characters + their leashed abominations
+}
+// The cards standing on one half of the combined battlefield: characters
+// with their leashed abominations, loose/feral abominations, permanents,
+// and face-down traps. Staging creatures are NOT here — they wait in the
+// slim staging row until they advance.
+function fieldCardsHTML(pi, isFoe) {
+  var pl = S.players[pi];
+  var h = '<div class="field-cards">';
   h += '<div class="chars">' + pl.chars.map(function (u) { return charHTML(u, isFoe); }).join('') + '</div>';
-  // unassigned/feral abominations
   var loose = pl.aboms.filter(function (u) { return !S.inst[u].leashedTo || S.inst[u].feral; });
   if (loose.length) h += '<div class="aboms-loose">' + loose.map(function (u) { return boardCardHTML(u, isFoe); }).join('') + '</div>';
-  // permanents row
   var perms = pl.locs.concat(pl.arts, pl.effs);
   if (perms.length) h += '<div class="perms">' + perms.map(function (u) { return boardCardHTML(u, isFoe); }).join('') + '</div>';
-  // traps
   if (pl.traps.length) {
     h += '<div class="traps">' + pl.traps.map(function () {
       return '<img class="mini facedown" src="' + DATA.cardBack + '" alt="face-down trap" title="Face-down trap">';
     }).join('') + '<span class="trap-note">' + pl.traps.length + ' trap(s) set</span></div>';
   }
-  h += '</div></div>'; // .field-cards, .field
-  // staging row (viewing player only): five empty slots between the arena
-  // and the hand. Dropping a hand card on a slot plays it to the field.
-  if (!isFoe) {
-    var slots = '';
-    for (var si = 0; si < 5; si++) slots += '<div class="staging-slot"></div>';
-    h += '<div class="staging"><div class="staging-label">STAGING</div><div class="staging-slots">' + slots + '</div></div>';
-  }
-  // hand
-  if (isFoe) {
-    h += '<div class="hand foe-hand">' + pl.hand.map(function () {
-      return '<img class="mini facedown" src="' + DATA.cardBack + '" alt="card back">';
-    }).join('') + '</div>';
-  } else {
-    // fanned hand: slight arc, centre highest, edges lower — subtle so the
-    // quick-play ▶ buttons and stat lines stay usable. The .card3d elements
-    // inside each .fan wrapper are untouched.
-    var n = pl.hand.length;
-    var fan = pl.hand.map(function (uid, i) {
-      var t = n <= 1 ? 0 : (i / (n - 1)) * 2 - 1; // -1 (left edge) .. +1 (right edge)
-      var rot = (t * 8).toFixed(1);
-      var drop = (Math.abs(t) * 6).toFixed(1);
-      return '<span class="fan" style="transform: rotate(' + rot + 'deg) translateY(' + drop + 'px)">' + handCardHTML(uid) + '</span>';
-    }).join('');
-    // hand HUD: discard pile left, fanned hand centre, deck pile right.
-    // .discardpile / .deckpile keep their classes (dropTargetAt, animateDraw).
-    h += '<div class="hand-hud">' + discardHTML + '<div class="hand">' + fan + '</div>' + deckpileHTML + '</div>';
-    // palm sanity display: a glowing chip under the fanned cards, slightly
-    // overlapping the bottom edge of the hand row. HUD representation only —
-    // no hand imagery.
-    h += '<div class="palm"><span class="palm-num">' + pl.sanity + '</span><span class="palm-label">SANITY</span></div>';
-  }
-  // upkeep panel
-  if (!isFoe && S.phase === 'upkeep' && S.active === pi) h += upkeepHTML(pi);
   h += '</div>';
   return h;
+}
+// One creature waiting in staging: compact card with a SICK marker.
+// Same flip behaviour as a board card (flip via the detail modal).
+function stagingCardHTML(uid) {
+  var front = '<img src="' + imgFor(uid) + '" alt="' + esc(Dd(uid).name) + '">' +
+    '<div class="bstats">' + statLineHTML(uid) + '</div>' +
+    '<div class="flag">SICK</div>';
+  return flipWrap(uid, 'staging', front, 'bcard staged');
+}
+// Slim staging row: 5 slots, always visible, on both sides. The foe's
+// staging shows card backs only; the player's shows the real cards.
+function stagingHTML(pi, isFoe) {
+  var pl = S.players[pi];
+  var cells = '';
+  for (var i = 0; i < 5; i++) {
+    var u = pl.staging[i];
+    if (u) {
+      cells += '<div class="staging-slot filled">' +
+        (isFoe
+          ? '<img class="mini facedown staging-back" src="' + DATA.cardBack + '" alt="card back">'
+          : stagingCardHTML(u)) + '</div>';
+    } else {
+      cells += '<div class="staging-slot"></div>';
+    }
+  }
+  return '<div class="staging"><div class="staging-label">STAGING</div><div class="staging-slots">' + cells + '</div></div>';
+}
+function foeHandHTML(pi) {
+  var pl = S.players[pi];
+  return '<div class="hand foe-hand">' + pl.hand.map(function () {
+    return '<img class="mini facedown" src="' + DATA.cardBack + '" alt="card back">';
+  }).join('') + '</div>';
+}
+function handHUDHTML(pi) {
+  var pl = S.players[pi];
+  // fanned hand: slight arc, centre highest, edges lower — subtle so the
+  // quick-play ▶ buttons and stat lines stay usable. The .card3d elements
+  // inside each .fan wrapper are untouched.
+  var n = pl.hand.length;
+  var fan = pl.hand.map(function (uid, i) {
+    var t = n <= 1 ? 0 : (i / (n - 1)) * 2 - 1; // -1 (left edge) .. +1 (right edge)
+    var rot = (t * 8).toFixed(1);
+    var drop = (Math.abs(t) * 6).toFixed(1);
+    return '<span class="fan" style="transform: rotate(' + rot + 'deg) translateY(' + drop + 'px)">' + handCardHTML(uid) + '</span>';
+  }).join('');
+  // hand HUD: discard pile left, fanned hand centre, deck pile right.
+  // .discardpile / .deckpile keep their classes (dropTargetAt, animateDraw).
+  return '<div class="hand-hud">' + discardHTML(pl) + '<div class="hand">' + fan + '</div>' + deckpileHTML(pl) + '</div>';
+}
+function palmHTML(pi) {
+  var pl = S.players[pi];
+  // palm sanity display: a glowing chip under the fanned cards, slightly
+  // overlapping the bottom edge of the hand row. HUD representation only —
+  // no hand imagery.
+  return '<div class="palm"><span class="palm-num">' + pl.sanity + '</span><span class="palm-label">SANITY</span></div>';
 }
 
 function statParts(uid) {
@@ -649,6 +685,7 @@ function statParts(uid) {
     parts.push('Cost ' + d.cost, 'P ' + E.effPower(S, uid), 'F ' + curF + '/' + maxF, 'Upk ' + E.effUpkeep(S, uid));
   }
   if (d.cost != null && d.type !== 'Character' && d.type !== 'Abomination') parts.push('Cost ' + d.cost);
+  if (it.zone === 'staging') parts.push('SICK'); // summoning sickness: cannot attack or block
   return parts;
 }
 function statLine(uid) { return statParts(uid).join(' · '); }
@@ -859,7 +896,7 @@ function pointInRect(x, y, r) {
    the discard pile accepts hand cards (when legal). Staging slots accept
    hand cards too — dropping on one plays the card to the field. */
 function dropTargetAt(x, y) {
-  var field = document.querySelector('.pzone.me .field');
+  var field = document.querySelector('#battlefield');
   var pile = document.querySelector('.pzone.me .discardpile');
   if (pile && pointInRect(x, y, pile.getBoundingClientRect())) return 'discard';
   var slots = document.querySelectorAll('.pzone.me .staging-slot');
@@ -877,7 +914,7 @@ function updateDropHighlight(x, y) {
     n.classList.toggle('drop-over', on);
     if (on) overSlot = true;
   });
-  document.querySelectorAll('.pzone.me .field, .pzone.me .discardpile').forEach(function (n) {
+  document.querySelectorAll('#battlefield, .pzone.me .discardpile').forEach(function (n) {
     var isField = n.classList.contains('field');
     // the field only lights when hovered directly, not via a staging slot
     n.classList.toggle('drop-over', (t === 'field' && isField && !overSlot) || (t === 'discard' && !isField));
@@ -904,7 +941,7 @@ function showFlipHintOnce() {
     if (localStorage.getItem('mythos_drag_hint')) return;
     localStorage.setItem('mythos_drag_hint', '1');
     setTimeout(function () {
-      popUp('Tip: <b>long-press</b> a card in your hand, then drag it to your <b>field</b> or a <b>staging slot</b> to play it — or to the <b>discard pile</b>.', 'drag');
+      popUp('Tip: <b>long-press</b> a card in your hand, then drag it to your <b>field</b> or a <b>staging slot</b> to play it — new creatures wait in <b>staging</b> a turn first — or to the <b>discard pile</b>.', 'drag');
     }, 1500);
   } catch (e) {}
 }
@@ -1073,6 +1110,7 @@ function closeZoom() { el('zoom').style.display = 'none'; }
 
 function attackWhyNot(uid) {
   var it = S.inst[uid];
+  if (it.zone === 'staging') return 'still in staging — it advances to the battlefield at the start of your next turn';
   if (it.zone !== 'board' || it.feral) return 'It\'s feral — re-leash it during your Main phase.';
   if (it.justEntered) return 'Summoning sickness — it just entered play this turn.';
   if (E.effPower(S, uid) <= 0) return 'It has 0 power and cannot attack.';
@@ -1195,6 +1233,8 @@ function openDetail(uid, zone) {
   h += '<p class="drules">' + esc(d.rules || '—') + '</p>';
   if (d.type === 'Character' && it.zone === 'board' && it.asleepUntil >= S.turn)
     h += '<p class="dnote">💤 ASLEEP — cannot attack, block, or use abilities until it wakes. It still provides Control for leashes.</p>';
+  if (it.zone === 'staging')
+    h += '<p class="dnote">⏳ STAGING — summoning sickness: cannot attack or block. Advances to the battlefield at the start of your next turn.</p>';
   if (d.flavor) h += '<p class="dflavor">' + esc(d.flavor) + '</p>';
   h += '<div class="dbtns">';
   var mine = it.controller === me || (zone === 'hand' && it.owner === me);
@@ -1591,9 +1631,11 @@ var RULE_INFO = {
   upkeep: { title: 'Upkeep & going feral',
     text: 'Pay each abomination\'s upkeep cost from your sanity. Anything you don\'t pay goes <b>feral</b>: it stops obeying you, can\'t be leashed, and deals its power to YOUR sanity when combat starts. Paying upkeep keeps your workforce loyal.' },
   main: { title: 'Main phase',
-    text: 'The heart of your turn. Play cards from your hand by paying their sanity cost, set traps face-down, perform one ritual per turn, or use activated abilities on cards you control. Tap ▶ on a card to play it instantly, or long-press and drag it to your field.' },
+    text: 'The heart of your turn. Play cards from your hand by paying their sanity cost, set traps face-down, perform one ritual per turn, or use activated abilities on cards you control. Tap ▶ on a card to play it instantly, or long-press and drag it to your field or a staging slot. New creatures enter staging first — summoning-sick until they advance to the battlefield at the start of your next turn.' },
+  staging: { title: 'Staging',
+    text: 'New creatures enter staging, not the battlefield. While in staging they are summoning-sick: they cannot attack or block, pay no upkeep, and cannot be targeted. At the start of your next turn they advance to the battlefield automatically and can fight. Staging holds at most 5 cards.' },
   attack: { title: 'Attack',
-    text: 'Click your abominations to declare them as attackers — click again to stand one down. Only abominations attack; characters never attack (but they can block). Summoning-sick abominations (just played this turn) can\'t attack. Then advance to Defend.' },
+    text: 'Click your abominations to declare them as attackers — click again to stand one down. Only abominations attack; characters never attack (but they can block). Abominations still in staging can\'t attack — they advance to the battlefield at the start of your next turn. Then advance to Defend.' },
   defend: { title: 'Defend & blocking',
     text: 'The defender assigns blockers: click one of your creatures, then click the attacker it blocks. Characters CAN block even though they can\'t attack. Each blocker stops one attacker. Unblocked attackers deal their power straight to the defending player\'s sanity. Asleep characters can\'t block.' },
   asleep: { title: 'Asleep',
@@ -1782,6 +1824,10 @@ window.MYTHOS_TEST = {
   signUpEmail: function (e, p) { return window.MYTHOS_FIREBASE.signUpEmail(e, p); },
   signOut: function () { return window.MYTHOS_FIREBASE.signOut(); },
   getProfile: function () { return window.MYTHOS_FIREBASE.getProfile(); },
-  isMember: function () { return window.MYTHOS_FIREBASE.isMember(); }
+  isMember: function () { return window.MYTHOS_FIREBASE.isMember(); },
+  // Live game state, for the DOM harness / browser re-tests: the current
+  // match object S (players[].staging / chars / aboms, inst, phase, ...).
+  getState: function () { return S; },
+  engine: E
 };
 })();
