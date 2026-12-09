@@ -89,11 +89,11 @@ function runOpening() {
   showMenuPanel('menu-main');
   showOpeningBeat('presents');
   openingLater(function () { if (openingBeat === 'presents') showOpeningBeat('loading'); },
-    reduceMotionOn() ? 600 : 2200);
+    reduceMotionOn() ? 600 : 3200);
   // Watchdog: the opening must never strand the user. If any beat is still
   // showing 12s after the opening started (slow checks, throttled timers,
   // a timer cleared by a stray event), finish to the menu. Normal flow
-  // reaches the menu in ~6s, so this only fires on a genuine stall.
+  // reaches the menu in ~10s, so this only fires on a genuine stall.
   openingLater(function () { if (openingBeat) finishOpening(); }, 12000);
 }
 
@@ -107,7 +107,7 @@ function showOpeningBeat(beat) {
   // taps/clicks/presses a key can't get stranded on the Troll Squad card.
   // The "Press to continue" hint on the beat is the visible cue.
   if (beat === 'troll') openingLater(function () { if (openingBeat === 'troll') finishOpening(); },
-    reduceMotionOn() ? 600 : 1800);
+    reduceMotionOn() ? 600 : 3000);
 }
 
 function advanceOpening() {
@@ -148,10 +148,10 @@ function runLoadingBeat() {
   fill.style.width = '0%';
   step.textContent = 'Loading…';
   // Backstop: advance out of the loading beat 6s after it starts, whatever
-  // the readiness checks are doing. The 1350ms-after-Ready fast path below
+  // the readiness checks are doing. The 2600ms-after-Ready fast path below
   // still fires first on a normal load; this only matters when a check
-  // stalls or its timer is lost on a cold load — the opening must flow
-  // with zero input either way.
+  // stalls or its timer is lost on a cold load — the loading beat must
+  // advance to the troll card either way.
   openingLater(function () { if (openingBeat === 'loading') showOpeningBeat('troll'); }, 6000);
   // Letter-by-letter MYTHOS (instant when reduce motion is on).
   var letters = 'MYTHOS';
@@ -181,10 +181,11 @@ function runLoadingBeat() {
     else {
       openingLoadDone = true;
       cont.style.display = 'block';
-      // Auto-advance shortly after Ready so the opening flows end-to-end
-      // with zero input. "Press to continue" still advances early — the
-      // tap clears this timer (openingClearTimers in advanceOpening).
-      openingLater(function () { if (openingBeat === 'loading') showOpeningBeat('troll'); }, 1350);
+      // Linger a little longer on Ready so the loading screen is actually
+      // seen, then advance to the Troll Squad card. "Press to continue"
+      // still advances early — the tap clears this timer
+      // (openingClearTimers in advanceOpening).
+      openingLater(function () { if (openingBeat === 'loading') showOpeningBeat('troll'); }, 2600);
     }
   })();
   // Rotating gameplay tips while the bar runs.
