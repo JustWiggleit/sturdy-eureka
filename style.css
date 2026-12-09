@@ -81,6 +81,15 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .bcard img, .hcard img {
   width: var(--card-w); border-radius: 8px; display: block;
   box-shadow: 0 2px 10px rgba(0,0,0,.6); border: 1px solid #333;
+  /* Card art is 750x1050 (5:7). Reserve the height BEFORE the image
+     loads: without this, replacing #board wholesale collapses the
+     document (every card image is 0px tall until loaded), and the
+     scroll restore in refresh() clamps to the shrunken page — the
+     499–840px jump-to-top the re-test kept seeing. Round 2 preserved
+     scrollY, but it preserved it while the page was collapsed, so the
+     restore itself was clamped. With the ratio reserved, the layout
+     height is identical loaded or not, and the restore lands exactly. */
+  aspect-ratio: 5 / 7;
 }
 .hcard.playable img { border-color: var(--gold); box-shadow: 0 0 10px rgba(201,162,39,.45); }
 .hcard.sel img { outline: 3px solid var(--gold); }
@@ -96,11 +105,15 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .bcard.asleep img { filter: blur(1px) brightness(.75); }
 .bcard.attacking img { outline: 2px solid #ff7070; }
 .bcard.blocking img { outline: 2px solid #7fd4ff; }
+/* Selected blocker, awaiting an attacker click (Defend only — see
+   boardCardHTML: the class is phase-gated, so it can never linger past
+   Defend the way a stale highlight could). Gold = "this one is picked". */
+.bcard.blocksel img { outline: 3px solid var(--gold); }
 .flag {
   position: absolute; top: 4px; left: 4px; background: var(--blood); color: #fff;
   font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: bold;
 }
-img.mini { width: 54px; border-radius: 6px; border: 1px solid #444; }
+img.mini { width: 54px; border-radius: 6px; border: 1px solid #444; aspect-ratio: 5 / 7; }
 img.facedown { filter: brightness(.95); }
 
 /* ---- upkeep / pending / log ---- */
@@ -138,6 +151,10 @@ img.facedown { filter: brightness(.95); }
 .dinfo h3 { margin: 0 0 2px; color: var(--gold); padding-right: 46px; }
 .dtitle { color: var(--dim); font-style: italic; font-size: 14px; }
 .dtype { font-size: 13px; color: #9fd4ff; margin: 6px 0; }
+/* damaged card in the detail modal: same red treatment as the board
+   caption (.bcard.damaged .bstats) — a hurt character reads as hurt
+   wherever its stats are shown, not just on the field. */
+.dtype.damaged { color: #ff9090; font-weight: bold; }
 .drules { font-size: 15px; line-height: 1.45; }
 .dflavor { color: var(--dim); font-style: italic; font-size: 13px; }
 .dbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
@@ -148,10 +165,17 @@ img.facedown { filter: brightness(.95); }
 .setup-box { max-width: 900px; margin: 30px auto; background: var(--panel); border: 1px solid var(--gold); border-radius: 12px; padding: 24px; text-align: center; }
 .pass-note { color: var(--blood); font-weight: bold; }
 #toast {
-  position: fixed; top: 54px; bottom: auto; left: 50%; transform: translateX(-50%);
+  /* Bottom of the viewport, never the top. Round 2 put it at top: 54px,
+     assuming a single-row topbar — but on a 540px portrait screen the
+     topbar wraps to two rows (~80px tall), so the fixed toast sat directly
+     on the Menu / Next-phase buttons, and any fixed top element overlaps
+     whatever scrolls underneath it. Bottom placement + pointer-events:
+     none means a toast can never cover — or eat clicks for — a control.
+     It is hidden while the end screen is up (see toast() in ui.js). */
+  position: fixed; top: auto; bottom: 18px; left: 50%; transform: translateX(-50%);
   background: #2a1e10; border: 1px solid var(--gold); color: var(--ink);
   padding: 10px 18px; border-radius: 8px; z-index: 100; font-size: 15px;
-  max-width: 92vw; text-align: center;
+  max-width: 92vw; text-align: center; pointer-events: none;
 }
 
 /* ---- responsive: landscape / portrait / desktop ----
@@ -239,7 +263,7 @@ img.facedown { filter: brightness(.95); }
   .modal { max-height: 94vh; padding: 12px; }
   #detail-body img.zoomable { width: min(200px, 40vh); }
   #log { max-height: 28vh; font-size: 12px; }
-  #toast { top: 44px; bottom: auto; font-size: 13px; padding: 8px 14px; }
+  #toast { bottom: 14px; top: auto; font-size: 13px; padding: 8px 14px; }
   button { font-size: 12px; padding: 6px 10px; }
 }
 
@@ -343,6 +367,12 @@ img.facedown { filter: brightness(.95); }
   box-shadow: 0 2px 8px rgba(0,0,0,.6); cursor: pointer;
 }
 .playbtn:active { transform: translateY(-50%) scale(.9); }
+/* ▶ on a hand card that can't be played right now (wrong cost, no leash
+   room, ritual not ready): still shown, greyed, and still tappable —
+   tapping it explains WHY via quickPlay's canPlay error instead of
+   leaving the player guessing which cards have a Play button and which
+   don't. Every hand card carries the same ▶ affordance in Main phase. */
+.playbtn-off { opacity: .45; background: rgba(40,40,48,.94); border-color: #777; color: #aaa; }
 /* the playing field: a distinct, labeled zone per side */
 .field {
   border: 1px solid #34344a; border-radius: 10px; background: #0e0e16;
@@ -569,12 +599,15 @@ body.dragging .pzone.me .discardpile.drop-over {
   background: transparent; border-color: var(--dim); color: var(--dim);
   font-size: 14px; padding: 8px 14px;
 }
-/* beat 1: MYTHOS presents — card art backdrop, darkened */
+/* beat 1: MYTHOS presents — solid opaque backdrop. Round 2 darkened the
+   card-001 backdrop to a .95/.96 gradient, but any alpha under 1 over a
+   bright full-card image still leaks legible art and baked-in text
+   ("Supreme Worshiper", "gain 2 sanity…") — that IS what the re-test saw
+   through the splash. The image is gone: a solid background with an
+   opaque radial glow keeps the look without any see-through. */
 .presents-art {
   position: absolute; inset: 0;
-  background-color: #0a0a0f;
-  background: linear-gradient(rgba(10,10,15,.95), rgba(10,10,15,.96)),
-    url('assets/cards/001.webp') center / cover no-repeat;
+  background: radial-gradient(ellipse at center, #1a1a28 0%, #0a0a0f 70%);
 }
 .presents-word { position: relative; }
 .presents-word h1 {

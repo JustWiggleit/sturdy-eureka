@@ -275,6 +275,8 @@ function quitToMenu(skipConfirm) {
   if (!skipConfirm && !confirm('Quit to menu? The current match will be abandoned.')) return;
   drawQueue.length = 0;
   closePopup();
+  hideToast();
+  el('pending').style.display = 'none';
   forceClearOverlays();
   S = null;
   el('game-screen').style.display = 'none';
@@ -490,7 +492,12 @@ function renderSetup2() { setupDone = true; renderSetup(); }
 /* ---------------- main render ---------------- */
 function refresh() {
   if (!S) return;
-  if (S.winner != null) return renderGameOver();
+  // The match is over: no modal, toast, or pending box from the final
+  // phase may survive onto the end screen. Round 2's early return skipped
+  // the clear entirely, so a "Resolve pending decision first." popup sat
+  // OVER the end screen and had to be dismissed before the stats and
+  // buttons were usable. Clear first, then render the end screen.
+  if (S.winner != null) { forceClearOverlays(); hideToast(); el('pending').style.display = 'none'; return renderGameOver(); }
   if (S.pending && S.pending.player !== undefined && mode === 'ai' && S.pending.player === aiIdx) {
     AI.decide(S); return refresh();
   }
@@ -903,12 +910,22 @@ function showFlipHintOnce() {
 
 function boardCardHTML(uid, isFoe) {
   var it = S.inst[uid], d = Dd(uid);
+  // Damaged = anything below its max: abominations by flesh damage,
+  // characters by personal-sanity damage. Round 2 only flagged
+  // abominations, so a hurt character's "San 1/5" rendered in the same
+  // white as an undamaged one.
+  var isDamaged = (d.type === 'Abomination' && (it.dmg || 0) > 0) ||
+    (d.type === 'Character' && it.psan < it.maxPsan);
   var cls = 'bcard' + (it.feral ? ' feral' : '') + (it.psan <= 0 && d.type === 'Character' ? ' burned' : '') +
     (it.asleepUntil >= S.turn ? ' asleep' : '') +
-    (d.type === 'Abomination' && (it.dmg || 0) > 0 ? ' damaged' : '') +
+    (isDamaged ? ' damaged' : '') +
     (d.type === 'Abomination' ? ' standee' : '');
   if (S.phase === 'attack' && S.attackers.some(function (a) { return a.uid === uid; })) cls += ' attacking';
-  if (S.blockers && Object.keys(S.blockers).some(function (k) { return S.blockers[k] === uid; })) cls += ' blocking';
+  // Blocking is a Defend/Resolve visual only: phase-gate it, so a
+  // blocker can never carry its blue ring into a later Draw/Main. The
+  // selected-but-unassigned blocker gets a gold ring, also Defend-only.
+  if ((S.phase === 'defend' || S.phase === 'resolve') && S.blockers && Object.keys(S.blockers).some(function (k) { return S.blockers[k] === uid; })) cls += ' blocking';
+  if (S.phase === 'defend' && blockSel === uid) cls += ' blocksel';
   var front = '<img src="' + imgFor(uid) + '" alt="' + esc(d.name) + '">' +
     '<div class="bstats">' + statLineHTML(uid) + '</div>' +
     (it.feral ? '<div class="flag">FERAL</div>' : '') +
@@ -931,13 +948,20 @@ function handCardHTML(uid) {
   var d = Dd(uid), it = S.inst[uid];
   var cls = 'hcard' + (selHand === uid ? ' sel' : '');
   var playable = false;
-  if (S.phase === 'main' && S.active === meIndex()) {
+  var inMain = S.phase === 'main' && S.active === meIndex();
+  if (inMain) {
     if (d.type === 'Trap') playable = true;
     else { var c = E.canPlay(S, meIndex(), uid); playable = c.ok; }
     if (d.type === 'Ritual') { var ri = E.ritualInfo(S, meIndex(), uid); playable = ri.ok; }
   }
-  var playBtn = playable
-    ? '<button class="playbtn" data-play="' + uid + '" title="Play now" aria-label="Play ' + esc(d.name) + ' now">▶</button>'
+  // One uniform ▶ on EVERY hand card during Main phase. Round 2 only
+  // rendered it when the card was playable, so affordable cards had a
+  // green ▶ and the rest looked like plain clickable text with no Play
+  // affordance at all. A card that can't be played yet gets the same ▶,
+  // greyed — tapping it routes through quickPlay, which pops the
+  // canPlay/ritual error and says WHY instead of doing nothing.
+  var playBtn = inMain
+    ? '<button class="playbtn' + (playable ? '' : ' playbtn-off') + '" data-play="' + uid + '" title="' + (playable ? 'Play now' : 'Why can\'t I play this?') + '" aria-label="Play ' + esc(d.name) + ' now">▶</button>'
     : '';
   return flipWrap(uid, 'hand',
     '<img src="' + imgFor(uid) + '" alt="' + esc(d.name) + '" title="' + esc(d.name) + '">' +
@@ -999,7 +1023,9 @@ function midBarHTML() {
     }).join(' · ') + '</div>';
   }
   if (targeting) h += '<div class="target-banner">Choose a target for <b>' + esc(targeting.label) + '</b> (click a highlighted card) <button id="btn-cancel-target">Cancel</button></div>';
-  if (discardMode) h += '<div class="target-banner">Discard down to 7 — click cards in your hand.</div>';
+  // Discard prompt is an End-phase visual only — gate it, so it can never
+  // survive a phase change into a later turn the way a stale banner could.
+  if (discardMode && S.phase === 'end') h += '<div class="target-banner">Discard down to 7 — click cards in your hand.</div>';
   return h;
 }
 
@@ -1161,7 +1187,10 @@ function openDetail(uid, zone) {
     '<img class="zoomable" src="' + imgFor(uid) + '" alt="' + esc(d.name) + '">', 'dcard');
   h += '<div class="dinfo"><h3>' + esc(d.name) + '</h3>';
   if (d.title) h += '<div class="dtitle">' + esc(d.title) + '</div>';
-  h += '<div class="dtype">' + esc(d.type) + ' · ' + esc(statLine(uid)) + '</div>';
+  // Same red treatment as the board caption for a damaged card.
+  var dtypeDamaged = (d.type === 'Abomination' && (it.dmg || 0) > 0) ||
+    (d.type === 'Character' && it.psan < it.maxPsan);
+  h += '<div class="dtype' + (dtypeDamaged ? ' damaged' : '') + '">' + esc(d.type) + ' · ' + esc(statLine(uid)) + '</div>';
   h += '<p class="drules">' + esc(d.rules || '—') + '</p>';
   if (d.type === 'Character' && it.zone === 'board' && it.asleepUntil >= S.turn)
     h += '<p class="dnote">💤 ASLEEP — cannot attack, block, or use abilities until it wakes. It still provides Control for leashes.</p>';
@@ -1530,6 +1559,12 @@ function renderLog() {
 }
 
 function renderGameOver() {
+  // Belt and braces: the end screen owns the viewport — nothing transient
+  // (popup, toast, pending box) may sit on top of it, even if this is
+  // reached by a path that skipped refresh()'s clear.
+  closePopup();
+  hideToast();
+  el('pending').style.display = 'none';
   var me = meIndex(), foe = 1 - me;
   el('board').innerHTML = '<div class="setup-box"><h1>' + (S.winner === 0 && mode === 'ai' ? 'YOU WIN' : S.winner === 1 && mode === 'ai' ? 'THE AI WINS' : esc(S.players[S.winner].name) + ' WINS') + '</h1>' +
     '<p>' + esc(S.winReason) + '</p>' +
@@ -1611,6 +1646,17 @@ function forceClearOverlays() {
   clearTimeout(popupTimer);
   popupShowingInfo = false;
   clearDragTimers();
+  // Transient interaction state is phase-owned too: a targeting banner, a
+  // selected blocker, a selected hand card, or a discard prompt left over
+  // from the old phase would re-render as a stale visual (gold/blue ring,
+  // banner) in the new one — #board is rebuilt wholesale on every
+  // refresh, so a "lingering" highlight is always stale STATE, never a
+  // leftover DOM node. Reset it here, on every phase/turn change.
+  // discardMode is the exception: it is only legal in End phase, and it
+  // is set before the refresh that enters End — so keep it while the new
+  // phase IS End, and drop it on any other phase change.
+  targeting = null; blockSel = null; selHand = null;
+  if (S && S.phase !== 'end') discardMode = false;
   ['popup', 'detail', 'zoom', 'auth-modal'].forEach(function (id) {
     var n = el(id); if (n) n.style.display = 'none';
   });
@@ -1672,9 +1718,18 @@ function togglePopupInfo() {
 }
 
 function toast(msg) {
+  // Never toast over the end screen or the menu: a toast fired by a
+  // trailing AI step or draw announcement after the match ended would
+  // sit on top of the end-screen title. hideToast() is the matching
+  // clear, called by renderGameOver/quitToMenu.
+  if (!S || S.winner != null) return;
   var t = el('toast');
   t.textContent = msg; t.style.display = 'block';
   clearTimeout(t._h); t._h = setTimeout(function () { t.style.display = 'none'; }, 2600);
+}
+function hideToast() {
+  var t = el('toast');
+  if (t) { clearTimeout(t._h); t.style.display = 'none'; }
 }
 
 /* resolve-combat button injection: add to midbar when relevant */

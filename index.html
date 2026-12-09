@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MYTHOS: Hostile Takeover — Play the Beta">
 <meta name="twitter:description" content="A horror card battler where middle management is literal. Play free in your browser.">
-<link rel="stylesheet" href="style.css?v=round2">
+<link rel="stylesheet" href="style.css?v=round3">
 <script>
 /* Early error trap: runs before game scripts. Any load failure surfaces the
    loader's Report button instead of a dead page. */
@@ -27,7 +27,18 @@ window.__showLoadError = function (msg) {
   if (err) err.style.display = 'block';
 };
 window.addEventListener('error', function (e) {
-  window.__showLoadError(e.message || 'script error');
+  // Resource failures (a <script>/<img>/<link> that never loads) arrive
+  // here with NO message — recording bare "script error" hid which one.
+  // A failed optional CDN script (Firebase) is the usual suspect: the game
+  // still runs offline, but the diagnostics must name the resource so the
+  // next report is actionable instead of a mystery string.
+  if (e.target && e.target !== window) {
+    var t = e.target;
+    var src = t.src || t.href || '';
+    window.__showLoadError('resource failed: ' + (t.tagName || '?') + ' ' + src);
+  } else {
+    window.__showLoadError(e.message || 'script error');
+  }
 }, true);
 window.addEventListener('unhandledrejection', function (e) {
   window.__showLoadError((e.reason && e.reason.message) || 'unhandled rejection');
@@ -227,17 +238,17 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
-<script src="data.js?v=round2"></script>
-<script src="engine.js?v=round2"></script>
-<script src="ai.js?v=round2"></script>
-<script src="net.js?v=round2"></script>
-<script src="ui.js?v=round2"></script>
+<script src="data.js?v=round3"></script>
+<script src="engine.js?v=round3"></script>
+<script src="ai.js?v=round3"></script>
+<script src="net.js?v=round3"></script>
+<script src="ui.js?v=round3"></script>
 <!-- Firebase (identity, collections, stats). Fails soft to offline mode. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=round2"></script>
-<script src="firebase.js?v=round2"></script>
+<script src="firebase-config.js?v=round3"></script>
+<script src="firebase.js?v=round3"></script>
 <script>
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE_CONFIG) {
     window.MYTHOS_FIREBASE.init(window.MYTHOS_FIREBASE_CONFIG);
