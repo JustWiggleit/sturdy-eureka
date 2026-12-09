@@ -286,6 +286,7 @@ function quitToMenu(skipConfirm) {
 }
 function newMatch() {
   setupDone = false; blockSel = null;
+  flipped = {}; // fresh match, fresh uids (engine restarts at c1): never let a flip from the last match land on a different card
   seenPhasePopups = {}; lastPhaseKey = null;
   drawQueue.length = 0; drawAnimating = false;
   closePopup();
@@ -575,7 +576,13 @@ function phaseBanner() {
   if (S.phase === 'upkeep') return n + ': pay or skip each abomination\'s upkeep. Unpaid goes <b>feral</b>.';
   if (S.phase === 'main') return n + ': play cards — new creatures wait in staging a turn — set traps, perform a ritual (1/turn), use abilities.';
   if (S.phase === 'attack') return n + ': declare attackers — click an abomination to toggle it in/out.';
-  if (S.phase === 'defend') return esc(S.players[1 - p].name) + ': click one of your creatures, then the attacker it blocks.';
+  if (S.phase === 'defend') {
+    var def = 1 - p;
+    // vs AI the enemy blocks for itself: the player only waits, so say so
+    // instead of addressing an instruction at the player.
+    if (mode === 'ai' && def === aiIdx) return esc(S.players[def].name) + ' is choosing blockers…';
+    return esc(S.players[def].name) + ': click one of your creatures, then the attacker it blocks.';
+  }
   if (S.phase === 'resolve') return 'Resolve combat — apply damage and outcomes, then continue.';
   if (S.phase === 'end') return n + ': discard down to 7, then end turn.';
   if (S.phase === 'draw') return n + ' draws.';
@@ -619,12 +626,12 @@ function fieldCardsHTML(pi, isFoe) {
   h += '</div>';
   return h;
 }
-// One creature waiting in staging: compact card with a SICK marker.
-// Same flip behaviour as a board card (flip via the detail modal).
+// One creature waiting in staging: compact card with a SICK marker in
+// its stat line (statParts adds it for zone === 'staging' — no second
+// badge here; the flag div used to duplicate it).
 function stagingCardHTML(uid) {
   var front = '<img src="' + imgFor(uid) + '" alt="' + esc(Dd(uid).name) + '">' +
-    '<div class="bstats">' + statLineHTML(uid) + '</div>' +
-    '<div class="flag">SICK</div>';
+    '<div class="bstats">' + statLineHTML(uid) + '</div>';
   return flipWrap(uid, 'staging', front, 'bcard staged');
 }
 // Slim staging row: 5 slots, always visible, on both sides. The foe's
@@ -1018,7 +1025,7 @@ function quickPlay(uid) {
   var r;
   if (d.type === 'Trap') {
     r = E.setTrap(S, me, uid);
-    if (!r.ok) popUp(esc(r.error), 'traps');
+    if (!r.ok) popUp(esc(r.error), 'traps'); else delete flipped[uid];
     return afterAction();
   }
   if (d.type === 'Ritual') { ritualModal(uid); return; }
@@ -1027,7 +1034,7 @@ function quickPlay(uid) {
   if (c.need === 'target') { targeting = { kind: 'play', uid: uid, spec: c.targetSpec, label: cname(uid) }; return refresh(); }
   if (c.need === 'leash' || c.need === 'mole' || c.need === 'boardsplit') return leashModal(uid, c);
   r = E.playCard(S, me, uid, {});
-  if (!r.ok) popUp(esc(r.error), null);
+  if (!r.ok) popUp(esc(r.error), null); else delete flipped[uid]; // a played card enters face-up
   afterAction();
 }
 
@@ -1266,14 +1273,14 @@ function detailAction(m, uid, zone) {
   var me = meIndex(), r;
   if (m === 'close') return closeDetail();
   if (m === 'flip') { toggleFlip(uid); return; } // stay open so they can see both sides
-  if (m === 'settrap') { r = E.setTrap(S, me, uid); if (!r.ok) popUp(esc(r.error), 'traps'); closeDetail(); return afterAction(); }
+  if (m === 'settrap') { r = E.setTrap(S, me, uid); if (!r.ok) popUp(esc(r.error), 'traps'); else delete flipped[uid]; closeDetail(); return afterAction(); }
   if (m === 'play') {
     var c = E.canPlay(S, me, uid);
     if (!c.ok) { popUp(esc(c.error), 'main'); return; }
     if (c.need === 'target') { targeting = { kind: 'play', uid: uid, spec: c.targetSpec, label: cname(uid) }; closeDetail(); return refresh(); }
     if (c.need === 'leash' || c.need === 'mole' || c.need === 'boardsplit') return leashModal(uid, c);
     r = E.playCard(S, me, uid, {});
-    if (!r.ok) popUp(esc(r.error), null);
+    if (!r.ok) popUp(esc(r.error), null); else delete flipped[uid]; // a played card enters face-up
     closeDetail(); return afterAction();
   }
   if (m === 'activate') {
@@ -1306,7 +1313,7 @@ function leashModal(uid, chk) {
   var opts = chk.leashOptions;
   if (opts.length === 1 && chk.need !== 'boardsplit') {
     var r = E.playCard(S, meIndex(), uid, { leashTo: opts[0].char });
-    if (!r.ok) popUp(esc(r.error), 'leash');
+    if (!r.ok) popUp(esc(r.error), 'leash'); else delete flipped[uid];
     closeDetail(); return afterAction();
   }
   markDetailNarrow();
@@ -1322,7 +1329,7 @@ function leashModal(uid, chk) {
       var i = b.getAttribute('data-i');
       if (i === 'x') { closeDetail(); return; }
       var r = E.playCard(S, meIndex(), uid, { leashTo: opts[+i].char });
-      if (!r.ok) popUp(esc(r.error), 'leash');
+      if (!r.ok) popUp(esc(r.error), 'leash'); else delete flipped[uid];
       closeDetail(); afterAction();
     };
   });
@@ -1594,7 +1601,7 @@ function aiStep() {
 
 /* resolve button appears in midbar during the resolve phase */
 function renderLog() {
-  var h = S.log.slice(-60).map(function (e) { return '<div>[' + e.turn + '/' + e.phase + '] ' + esc(e.msg) + '</div>'; }).join('');
+  var h = S.log.slice(-100).map(function (e) { return '<div>[' + e.turn + '/' + e.phase + '] ' + esc(e.msg) + '</div>'; }).join('');
   el('log').innerHTML = h;
   el('log').scrollTop = el('log').scrollHeight;
 }

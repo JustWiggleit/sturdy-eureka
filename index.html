@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MYTHOS: Hostile Takeover — Play the Beta">
 <meta name="twitter:description" content="A horror card battler where middle management is literal. Play free in your browser.">
-<link rel="stylesheet" href="style.css?v=round5">
+<link rel="stylesheet" href="style.css?v=round6">
 <script>
 /* Early error trap: runs before game scripts. Any load failure surfaces the
    loader's Report button instead of a dead page. */
@@ -193,7 +193,7 @@ window.addEventListener('unhandledrejection', function (e) {
 <div id="zoom" style="display:none">
   <div class="modal zoom-modal">
     <button id="zoom-close" class="x">✕</button>
-    <img id="zoom-img" src="" alt="card zoom">
+    <img id="zoom-img" alt="card zoom">
   </div>
 </div>
 
@@ -239,17 +239,17 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
-<script src="data.js?v=round5"></script>
-<script src="engine.js?v=round5"></script>
-<script src="ai.js?v=round5"></script>
-<script src="net.js?v=round5"></script>
-<script src="ui.js?v=round5"></script>
+<script src="data.js?v=round6"></script>
+<script src="engine.js?v=round6"></script>
+<script src="ai.js?v=round6"></script>
+<script src="net.js?v=round6"></script>
+<script src="ui.js?v=round6"></script>
 <!-- Firebase (identity, collections, stats). Fails soft to offline mode. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=round5"></script>
-<script src="firebase.js?v=round5"></script>
+<script src="firebase-config.js?v=round6"></script>
+<script src="firebase.js?v=round6"></script>
 <script>
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE_CONFIG) {
     window.MYTHOS_FIREBASE.init(window.MYTHOS_FIREBASE_CONFIG);

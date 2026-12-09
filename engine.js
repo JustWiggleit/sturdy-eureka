@@ -541,6 +541,18 @@ function beginTurn(st) {
     it.pMod = 0; it.fMod = 0; it.cMod = 0;
   });
   if (expiring.length) log(st, 'End-of-turn effects wear off: ' + expiring.join(', ') + '.');
+  // A creature whose borrowed flesh wore off with lethal damage already
+  // on it is destroyed now: the lethal-damage rule applies when the
+  // numbers change, not only at the moment damage is dealt. (Without
+  // this, a Full-Timer promoted to +3 flesh, damaged, then reset to base
+  // flesh at turn start would sit on the board at 0 toughness.)
+  Object.keys(st.inst).forEach(function (uid) {
+    var it = st.inst[uid];
+    if (it.zone === 'board' && D(it.def).type === 'Abomination' && it.dmg >= effFlesh(st, uid)) {
+      log(st, cname(st, uid) + ' collapses as its borrowed flesh wears off.');
+      destroyAbom(st, uid, 'worn-off flesh');
+    }
+  });
   // clear sleep/ability locks that expired
   Object.keys(st.inst).forEach(function (uid) {
     var it = st.inst[uid];
@@ -658,6 +670,7 @@ function canAttack(st, uid) {
   if (it.zone !== 'board' || it.feral) return false;
   if (it.controller !== st.active || st.phase !== 'attack') return false;
   if (effPower(st, uid) <= 0) return false;
+  if (it.dmg >= effFlesh(st, uid)) return false; // lethal damage already on it: 0 toughness cannot attack
   if (it.justEntered && it.def !== 18) return false; // summoning sickness (not Overtime Wraith)
   return true;
 }
@@ -1008,6 +1021,7 @@ function playCard(st, pi, uid, opts) {
       });
       if (!okAll || tot !== 3 || !split.length) { // refund: put back
         pl.hand.push(uid); it.zone = 'hand'; pl.sanity += cost;
+        log(st, pl.name + ' is refunded ' + cost + ' sanity (The Board leash split was invalid).');
         return { ok: false, error: 'The Board needs its 3 leash split across characters with free Control.' };
       }
       it.splitLeash = split.map(function (s) { return s.char; });
@@ -1015,7 +1029,7 @@ function playCard(st, pi, uid, opts) {
       moveToStaging(st, it); // The Board waits in staging like any creature
     } else {
       var o = leashOptions(st, pi, it.def, uid).filter(function (x) { return x.char === opts.leashTo; })[0];
-      if (!o) { pl.hand.push(uid); it.zone = 'hand'; pl.sanity += cost; return { ok: false, error: 'Choose a character to leash it to.' }; }
+      if (!o) { pl.hand.push(uid); it.zone = 'hand'; pl.sanity += cost; log(st, pl.name + ' is refunded ' + cost + ' sanity (no character to leash it to).'); return { ok: false, error: 'Choose a character to leash it to.' }; }
       if (o.foe) { // The Mole infiltration
         it.controller = FOE(st, pi);
         log(st, 'The Mole infiltrates ' + st.players[it.controller].name + "'s team.");
@@ -1120,8 +1134,19 @@ MYTHOS.activate = function (st, pi, uid, target) {
     var di = st.players[pi].discard.indexOf(target);
     if (di >= 0) {
       st.players[pi].discard.splice(di, 1);
-      st.inst[target].zone = 'hand'; st.players[pi].hand.push(target);
-      log(st, 'Reclamation: ' + D(st.inst[target].def).name + ' returns to hand.');
+      var rt = st.inst[target];
+      // A reclaimed card comes back fresh: damage and mods live on the
+      // instance (per-instance, not per-play), so a destroyed abomination
+      // would otherwise return to hand with its lethal damage still on
+      // it and re-enter the battlefield at 0 toughness. Clear all combat
+      // state from its previous life in play.
+      rt.dmg = 0; rt.pMod = 0; rt.fMod = 0; rt.cMod = 0;
+      rt.feral = false; rt.leashedTo = null; rt.splitLeash = null;
+      rt.justEntered = false; rt.upkeepPaid = false;
+      rt.asleepUntil = -1; rt.noAbilUntil = -1; rt.faceDown = false;
+      rt.lastActivatedTurn = -1;
+      rt.zone = 'hand'; st.players[pi].hand.push(target);
+      log(st, 'Reclamation: ' + D(rt.def).name + ' returns to hand.');
     }
   }
   checkWin(st);
