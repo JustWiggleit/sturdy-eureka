@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MYTHOS: Hostile Takeover — Play the Beta">
 <meta name="twitter:description" content="A horror card battler where middle management is literal. Play free in your browser.">
-<link rel="stylesheet" href="style.css?v=round10">
+<link rel="stylesheet" href="style.css?v=round11">
 <script>
 /* Early error trap: runs before game scripts. Any load failure surfaces the
    loader's Report button instead of a dead page. */
@@ -207,11 +207,24 @@ window.addEventListener('unhandledrejection', function (e) {
     <button id="auth-close" class="x">✕</button>
     <h2 id="auth-title">🔑 Member sign in</h2>
     <p class="auth-sub" id="auth-sub">Sign in with your MYTHOS member account.</p>
-    <label for="auth-email">Email</label>
-    <input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">
-    <div id="auth-error" class="auth-error" style="display:none"></div>
-    <button id="auth-submit" class="auth-submit">Email me a sign-in link</button>
-    <p class="auth-alt"><a id="auth-guest" href="#">Continue as guest</a> · <a id="auth-wix" href="#" target="_blank" rel="noopener">Get membership</a></p>
+    <div id="auth-form">
+      <label for="auth-email">Email</label>
+      <input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">
+      <div id="auth-error" class="auth-error" style="display:none"></div>
+      <button id="auth-submit" class="auth-submit">Email me a sign-in link</button>
+      <p class="auth-alt" id="auth-change-row" style="display:none"><a id="auth-change-email" href="#">Use a different email</a></p>
+      <p class="auth-alt"><a id="auth-guest" href="#">Continue as guest</a> · <a id="auth-membership" href="#" target="_blank" rel="noopener">Get membership</a></p>
+    </div>
+    <div id="auth-signedin" style="display:none">
+      <div class="auth-rows">
+        <div class="auth-row"><span>Signed in as</span><b id="auth-si-email">—</b></div>
+        <div class="auth-row"><span>Membership</span><b id="auth-si-tier">—</b></div>
+        <div class="auth-row"><span>Serial</span><b id="auth-si-serial">—</b></div>
+        <div class="auth-row"><span>Status</span><b id="auth-si-status">—</b></div>
+      </div>
+      <button id="auth-signout" class="auth-submit auth-signout">Sign out</button>
+      <p class="auth-alt"><a id="auth-close-link" href="#">Close</a></p>
+    </div>
   </div>
 </div>
 
@@ -241,17 +254,17 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
-<script src="data.js?v=round10"></script>
-<script src="engine.js?v=round10"></script>
-<script src="ai.js?v=round10"></script>
-<script src="net.js?v=round10"></script>
-<script src="ui.js?v=round10"></script>
+<script src="data.js?v=round11"></script>
+<script src="engine.js?v=round11"></script>
+<script src="ai.js?v=round11"></script>
+<script src="net.js?v=round11"></script>
+<script src="ui.js?v=round11"></script>
 <!-- Firebase (identity, collections, stats). Fails soft to offline mode. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=round10"></script>
-<script src="firebase.js?v=round10"></script>
+<script src="firebase-config.js?v=round11"></script>
+<script src="firebase.js?v=round11"></script>
 <script>
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE_CONFIG) {
     window.MYTHOS_FIREBASE.init(window.MYTHOS_FIREBASE_CONFIG);

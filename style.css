@@ -506,11 +506,21 @@ body.dragging .pzone.me .staging-slot.drop-over {
 .dpile-count { color: var(--dim); font-size: 13px; }
 
 /* ---- member auth modal ---- */
+/* ALWAYS CENTER SCREEN AND FLOATING — the login window contract:
+   #auth-modal is a fixed full-viewport flex overlay; the window (.modal
+   child) is centered by the container's align-items/justify-content, so
+   it stays dead-center on desktop and phone, portrait and landscape,
+   and never moves when the game underneath scrolls. Two belt-and-braces
+   rules back it up: .auth-modal has margin:auto (centers it even if the
+   container's display were ever lost), and JS must show the overlay with
+   display:flex — display:block breaks the flex centering and docks the
+   window top-left. z-index 120 puts it above the game, the log (50),
+   the detail/popup modals (70/90) and the toast (100). */
 #auth-modal {
-  position: fixed; inset: 0; background: rgba(0,0,0,.78); z-index: 80;
+  position: fixed; inset: 0; background: rgba(0,0,0,.78); z-index: 120;
   display: flex; align-items: center; justify-content: center; padding: 16px;
 }
-.auth-modal { flex-direction: column; align-items: stretch; max-width: 380px; width: 100%; gap: 8px; }
+.auth-modal { flex-direction: column; align-items: stretch; max-width: 380px; width: 100%; gap: 8px; margin: auto; }
 .auth-modal h2 { margin: 0 24px 0 0; color: var(--gold); font-size: 20px; }
 .auth-sub { color: var(--dim); font-size: 14px; margin: 0; }
 .auth-modal label { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--dim); margin-top: 6px; }
@@ -527,6 +537,22 @@ body.dragging .pzone.me .staging-slot.drop-over {
 .auth-submit:hover { background: #ddb93c; }
 .auth-submit:disabled { opacity: .5; cursor: wait; }
 .auth-error { color: #ff9090; font-size: 14px; background: rgba(255,80,80,.08); border: 1px solid #5a2a2a; border-radius: 6px; padding: 10px; }
+.auth-switch, .auth-alt { text-align: center; font-size: 14px; margin: 4px 0 0; }
+/* Signed-in account view inside the login window. */
+.auth-rows { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 8px; }
+.auth-row { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; border-bottom: 1px dotted #2a2a3a; padding-bottom: 6px; }
+.auth-row span { color: var(--dim); }
+.auth-row b { color: var(--ink); font-weight: normal; text-align: right; overflow-wrap: anywhere; }
+.auth-signout { background: var(--panel2); color: var(--ink); border: 1px solid var(--gold); }
+.auth-signout:hover { background: #3a2a12; }
+/* Short viewports (landscape phones): keep the window inside the screen
+   and still centered — the flex overlay handles the centering, this just
+   shrinks the window's own chrome so it fits. */
+@media (max-height: 480px) {
+  .auth-modal { padding: 12px; gap: 6px; }
+  .auth-modal h2 { font-size: 17px; }
+  .auth-submit { min-height: 44px; padding: 10px; }
+}
 .auth-switch, .auth-alt { text-align: center; font-size: 14px; margin: 4px 0 0; }
 .auth-switch a, .auth-alt a, .member-badge a, .member-chip a { color: var(--gold); }
 /* ---- membership badge / chip ---- */

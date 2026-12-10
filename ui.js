@@ -22,7 +22,10 @@ var detailZone = 'hand';      // zone the detail modal was opened with (round 7,
 
 /* v2 pre-game config */
 var REPORT_EMAIL = 'trollsquadproductions+technicalissues@gmail.com';
-var WIX_LOGIN_URL = 'https://thenamelesscompany.wixsite.com/mythos-1/membership';
+// Membership checkout is Gumroad (decided Dec 9, 2026 — Wix Pricing Plans
+// are not used), so "Get membership" in the login window goes to the
+// Gumroad store, where the three membership products live.
+var MEMBERSHIP_URL = 'https://trollsquad.gumroad.com/';
 var isGuest = false;
 var matchRecorded = false; // set when the finished match is sent to the member API (once per match)
 
@@ -270,7 +273,25 @@ function boot() {
   el('auth-close').onclick = closeAuthModal;
   el('auth-submit').onclick = submitAuth;
   el('auth-guest').onclick = function (e) { e.preventDefault(); closeAuthModal(); };
+  el('auth-close-link').onclick = function (e) { e.preventDefault(); closeAuthModal(); };
   el('auth-email').onkeydown = function (e) { if (e.key === 'Enter') submitAuth(); };
+  el('auth-change-email').onclick = function (e) {
+    e.preventDefault();
+    authState = 'form';
+    el('auth-email').value = '';
+    authErr('');
+    syncAuthModal();
+    el('auth-email').focus();
+  };
+  el('auth-signout').onclick = function (e) { e.preventDefault(); signOutFromModal(); };
+  // Backdrop click + Escape close the login window (the window itself is
+  // the .modal child; a click on the overlay around it dismisses).
+  el('auth-modal').addEventListener('click', function (e) {
+    if (e.target === el('auth-modal')) closeAuthModal();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && authIsOpen()) closeAuthModal();
+  });
   // pop-up wiring
   el('popup-info').onclick = togglePopupInfo;
   if (window.MYTHOS_FIREBASE) window.MYTHOS_FIREBASE.onReady(refreshMemberBadge);
@@ -423,28 +444,98 @@ function applySettings() {
 }
 
 /* ---------------- member auth modal + badge ---------------- */
-// Email-link sign-in (passwordless): the player enters an email, Firebase
-// emails a link, tapping it signs them in. No passwords anywhere.
-// authCompleteLink: this modal opened to finish a sign-in link whose
-// email was not stored (different device/browser).
-var authCompleteLink = false;
+// Email-link sign-in (passwordless), per the membership design §1.1:
+// enter email -> link sent -> tap link in email -> signed in. No
+// passwords anywhere. The modal is a small state machine so every step
+// is visible: form (signed out) -> sent (link sent) -> signedin, plus
+// completing (a sign-in link opened on a device/browser where the email
+// was not stored — the player re-enters it to finish signing in).
+//
+// CENTERING CONTRACT (do not break): #auth-modal is a fixed full-screen
+// flex overlay (see style.css) and the window is centered by that
+// container. openAuthModal MUST show it with display:flex — display:block
+// kills the flex centering and docks the window top-left (the bug this
+// redo fixes). The modal is app-level UI: forceClearOverlays() must NOT
+// hide it on phase/turn changes, or a link-sent player loses the modal
+// mid-match.
+var authState = 'form';       // 'form' | 'sent' | 'completing' | 'signedin'
+var authBusy = false;
+var authSentEmail = '';
+
+function authIsOpen() {
+  var m = el('auth-modal');
+  return !!m && m.style.display !== 'none';
+}
 
 function openAuthModal(completeLink) {
-  authCompleteLink = !!completeLink;
-  el('auth-email').value = '';
-  el('auth-wix').href = WIX_LOGIN_URL;
+  var FB = window.MYTHOS_FIREBASE;
+  el('auth-membership').href = MEMBERSHIP_URL;
   authErr('');
+  authBusy = false;
+  el('auth-submit').disabled = false;
+  if (FB && FB.isOnline() && !FB.isAnonymous()) {
+    // Already signed in: show the account, not the email form.
+    authState = 'signedin';
+  } else if (completeLink) {
+    authState = 'completing';
+    el('auth-email').value = '';
+  } else {
+    authState = 'form';
+    // Prefill the last email a link was sent to (same browser), so a
+    // resend does not make the player retype it.
+    var stored = (FB && FB.storedLinkEmail) ? FB.storedLinkEmail() : null;
+    el('auth-email').value = stored || '';
+  }
   syncAuthModal();
-  el('auth-modal').style.display = 'block';
-  setTimeout(function () { el('auth-email').focus(); }, 50);
+  // display:flex, NOT block: the overlay centers its child with flex
+  // (align-items/justify-content: center). Block would top-left it.
+  el('auth-modal').style.display = 'flex';
+  // If the profile is still loading, re-render when auth is ready.
+  if (authState === 'signedin' && FB && FB.onReady) {
+    FB.onReady(function () { if (authIsOpen() && authState === 'signedin') syncAuthModal(); });
+  }
+  setTimeout(function () {
+    var input = el('auth-email');
+    if (authState !== 'signedin' && input && input.offsetParent !== null) input.focus();
+  }, 50);
 }
 function closeAuthModal() { el('auth-modal').style.display = 'none'; }
 function syncAuthModal() {
-  el('auth-title').textContent = '🔑 Member sign in';
-  el('auth-sub') && (el('auth-sub').textContent = authCompleteLink
-    ? 'You opened a sign-in link — enter the same email to finish signing in.'
-    : 'Enter your email and we will send you a sign-in link. No password needed.');
-  el('auth-submit').textContent = authCompleteLink ? 'Finish sign-in' : 'Email me a sign-in link';
+  var FB = window.MYTHOS_FIREBASE;
+  var form = el('auth-form');
+  var signed = el('auth-signedin');
+  var changeRow = el('auth-change-row');
+  var sub = el('auth-sub');
+  if (authState === 'signedin') {
+    el('auth-title').textContent = '👑 Member account';
+    if (sub) sub.textContent = 'You are signed in.';
+    form.style.display = 'none';
+    signed.style.display = 'block';
+    var p = FB ? FB.getProfile() : null;
+    el('auth-si-email').textContent = (p && p.email) || '—';
+    el('auth-si-tier').textContent = p ? String(p.memberTier || 'none').toUpperCase() : 'Loading…';
+    el('auth-si-serial').textContent = p ? ('#' + p.serialId) : '—';
+    el('auth-si-status').textContent = p ? String(p.memberStatus || 'none') : '—';
+    return;
+  }
+  form.style.display = 'block';
+  signed.style.display = 'none';
+  if (authState === 'completing') {
+    el('auth-title').textContent = '🔑 Member sign in';
+    if (sub) sub.textContent = 'You opened a sign-in link — enter the same email to finish signing in.';
+    el('auth-submit').textContent = 'Finish sign-in';
+    changeRow.style.display = 'none';
+  } else if (authState === 'sent') {
+    el('auth-title').textContent = '✉️ Check your email';
+    if (sub) sub.textContent = 'Sign-in link sent to ' + authSentEmail + ' — check your email and tap the link. You can close this and keep playing as a guest meanwhile.';
+    el('auth-submit').textContent = 'Resend sign-in link';
+    changeRow.style.display = 'block';
+  } else {
+    el('auth-title').textContent = '🔑 Member sign in';
+    if (sub) sub.textContent = 'Enter your email and we will send you a sign-in link. No password needed.';
+    el('auth-submit').textContent = 'Email me a sign-in link';
+    changeRow.style.display = 'none';
+  }
 }
 function authErr(msg) {
   var d = el('auth-error');
@@ -464,32 +555,56 @@ function friendlyAuthError(err) {
   };
   return map[code] || (err && err.message) || 'Sign-in failed.';
 }
+function setAuthBusy(busy, label) {
+  authBusy = busy;
+  var btn = el('auth-submit');
+  btn.disabled = busy;
+  if (busy) btn.textContent = label;
+  else syncAuthModal();
+}
 function submitAuth() {
   var FB = window.MYTHOS_FIREBASE;
+  if (authBusy) return;
+  // isAuthReady, not isOnline (ca2e6f6): completing a sign-in link on a
+  // different device has no session yet by design, so isOnline() is false
+  // exactly when the player most needs to finish signing in.
   if (!FB || !FB.isAuthReady()) { authErr('Not connected to the server. Check your connection and try again.'); return; }
   var email = el('auth-email').value.trim();
   if (!email) { authErr('Enter your email address.'); return; }
-  el('auth-submit').disabled = true;
-  var done = function () {
-    el('auth-submit').disabled = false;
-    closeAuthModal();
-    refreshMemberBadge();
-  };
-  var fail = function (err) {
-    el('auth-submit').disabled = false;
-    authErr(friendlyAuthError(err));
-  };
-  if (authCompleteLink) {
-    FB.completeSignInLink(email).then(done, fail);
-  } else {
-    FB.sendSignInLink(email).then(function () {
-      el('auth-submit').disabled = false;
-      // Keep the modal open with the instruction visible — the player
-      // leaves the game to tap the link in their email.
-      el('auth-sub') && (el('auth-sub').textContent = 'Sign-in link sent to ' + email + ' — check your email and tap the link. You can close this and keep playing as a guest meanwhile.');
-      authErr('');
-    }, fail);
+  if (email.indexOf('@') < 1) { authErr('That email address looks invalid.'); return; }
+  if (authState === 'completing') {
+    setAuthBusy(true, 'Signing you in…');
+    FB.completeSignInLink(email).then(function () {
+      setAuthBusy(false);
+      closeAuthModal();
+      refreshMemberBadge();
+    }, function (err) {
+      setAuthBusy(false);
+      authErr(friendlyAuthError(err));
+    });
+    return;
   }
+  // 'form' or 'sent': (re)send the link.
+  setAuthBusy(true, 'Sending link…');
+  FB.sendSignInLink(email).then(function () {
+    authSentEmail = email;
+    authState = 'sent';
+    setAuthBusy(false);
+    authErr('');
+  }, function (err) {
+    setAuthBusy(false);
+    authErr(friendlyAuthError(err));
+  });
+}
+function signOutFromModal() {
+  var FB = window.MYTHOS_FIREBASE;
+  if (!FB) { closeAuthModal(); return; }
+  FB.signOut().then(function () {
+    authState = 'form';
+    el('auth-email').value = '';
+    syncAuthModal();
+    refreshMemberBadge();
+  });
 }
 
 function memberBadgeHTML() {
@@ -1943,9 +2058,13 @@ function forceClearOverlays() {
   // phase IS End, and drop it on any other phase change.
   targeting = null; blockSel = null; selHand = null;
   if (S && S.phase !== 'end') discardMode = false;
-  ['popup', 'detail', 'zoom', 'auth-modal'].forEach(function (id) {
+  ['popup', 'detail', 'zoom'].forEach(function (id) {
     var n = el(id); if (n) n.style.display = 'none';
   });
+  // NOTE: 'auth-modal' is deliberately NOT in this list. It is app-level
+  // UI, not a phase-owned overlay — a login window must survive phase and
+  // turn changes (the link-sent state tells the player to keep playing
+  // meanwhile). It closes only by explicit action or successful sign-in.
   if (dragState) cleanupDrag();
   // belt and braces: both of these remove themselves, but a lost drop or
   // interrupted animation must never leave a click-eating element behind
@@ -2075,6 +2194,12 @@ window.MYTHOS_TEST = {
   signOut: function () { return window.MYTHOS_FIREBASE.signOut(); },
   getProfile: function () { return window.MYTHOS_FIREBASE.getProfile(); },
   isMember: function () { return window.MYTHOS_FIREBASE.isMember(); },
+  // Login window (round 11 redo): drive the auth modal state machine
+  // from the DOM harness / browser re-tests.
+  openAuthModal: openAuthModal,
+  closeAuthModal: closeAuthModal,
+  getAuthState: function () { return authState; },
+  authIsOpen: authIsOpen,
   // Live game state, for the DOM harness / browser re-tests: the current
   // match object S (players[].staging / chars / aboms, inst, phase, ...).
   getState: function () { return S; },

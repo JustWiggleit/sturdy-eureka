@@ -323,6 +323,13 @@
     return !!AUTH && AUTH.isSignInWithEmailLink(window.location.href);
   }
 
+  // The email stored when a sign-in link was sent (same browser). The
+  // login modal prefills it when reopened, so the player does not have
+  // to retype it to resend. Null when no link was sent here.
+  function storedLinkEmail() {
+    return lsGet(LINK_EMAIL_KEY);
+  }
+
   function needsEmailForLink() {
     return isSignInLink() && !lsGet(LINK_EMAIL_KEY);
   }
@@ -465,6 +472,7 @@
     isAnonymous: function () { return currentIsAnon; },
     sendSignInLink: sendSignInLink,
     isSignInLink: isSignInLink,
+    storedLinkEmail: storedLinkEmail,
     needsEmailForLink: needsEmailForLink,
     completeSignInLink: completeSignInLink,
     signInEmail: signInEmail,
