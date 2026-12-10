@@ -243,8 +243,10 @@ function boot() {
   // Menu/Restart skip the native confirm(): confirm() auto-dismisses as
   // "no" in automated browsers, which made the in-game Menu look dead
   // (round 5, bug 2); the end-screen Menu already skips it (round 3).
+  // Restart still asks first — via the in-app #popup modal
+  // (confirmRestart, round 14), not native confirm().
   el('btn-log').onclick = function () { logOpen = !logOpen; el('log').style.display = logOpen ? 'block' : 'none'; };
-  el('btn-restart').onclick = function () { location.reload(); };
+  el('btn-restart').onclick = function () { confirmRestart(); };
   el('btn-menu').onclick = function () { quitToMenu(true); };
   el('btn-next').onclick = onNextPhase;
   // Settings toggles
@@ -319,6 +321,22 @@ function quitToMenu(skipConfirm) {
   el('game-screen').style.display = 'none';
   el('start-screen').style.display = 'block';
   showMenuPanel('menu-main');
+}
+/* Restart asks first (checklist §5): the in-game Restart used to reload
+   immediately with no prompt. Native confirm() is deliberately avoided
+   (round 5, bug 2 — it auto-dismisses as "no" in automated browsers), so
+   this reuses the #popup modal: Restart reloads, ✕ cancels. popUp()
+   resets the OK label on its next open, so the relabel here never leaks
+   into a later popup. */
+function confirmRestart() {
+  el('popup-msg').innerHTML = '<h3>Restart the match?</h3><p>Your current match will be abandoned and a fresh match will load.</p>';
+  el('popup-info').style.display = 'none';
+  var ok = el('popup-ok');
+  ok.textContent = 'Restart';
+  ok.onclick = function () { closePopup(); location.reload(); };
+  el('popup-close').onclick = function () { closePopup(); };
+  el('popup').style.display = 'flex';
+  clearTimeout(popupTimer);
 }
 function newMatch() {
   setupDone = false; blockSel = null; matchRecorded = false;
@@ -1721,22 +1739,32 @@ function renderPending() {
       S.players[1 - me].hand.map(function (u) { return '<img class="mini" src="' + imgFor(u) + '" title="' + esc(cname(u)) + '">'; }).join('') +
       '</div><div class="dbtns"><button data-p="ok">Noted</button></div>';
   } else if (pd.kind === 'sleep_pick') {
-    // Board characters (both sides) and your own staging characters are
-    // listed by name. A foe character waiting in staging is NOT named here
-    // — pick it by tapping its (face-up) card on the board instead
-    // (round 7, bug D4). Its face is visible in staging since round 13;
-    // the list just doesn't name it.
+    // Every legal target is named here: board characters on both sides
+    // AND staging characters on both sides (round 14 — the old list named
+    // your own staging only, so a foe waiting in staging had no button,
+    // and the prompt backdrop blocked tapping its card). Tapping a
+    // highlighted card on the board also works: the backdrop lets clicks
+    // through for this decision only (see renderPending).
     var legal = E.legalTargets(S, me, 'any_char');
     var chars = S.players[0].chars.concat(S.players[1].chars)
-      .concat(S.players[me].staging.filter(function (u) { return Dd(u).type === 'Character'; }))
+      .concat(S.players[0].staging.filter(function (u) { return Dd(u).type === 'Character'; }))
+      .concat(S.players[1].staging.filter(function (u) { return Dd(u).type === 'Character'; }))
       .filter(function (u) { return legal.indexOf(u) >= 0; });
-    h += '<h3>Choose a character to fall asleep:</h3><div class="dbtns">' +
+    h += '<h3>Choose a character to fall asleep (or tap a highlighted card):</h3><div class="dbtns">' +
       chars.map(function (u) { return '<button data-p="s" data-u="' + u + '">' + esc(cname(u)) + '</button>'; }).join('') +
       '<button data-p="sskip">None</button></div>';
   }
   h += '</div>';
   var box = el('pending');
   box.innerHTML = h; box.style.display = 'block';
+  // Sleep targeting is the one pending decision whose targets live on the
+  // board: the full-screen #pending backdrop used to swallow every board
+  // tap, so a foe staging card could never be picked by tapping it even
+  // though the D4 handler for it existed (round 14). Let clicks fall
+  // through to the board for sleep_pick only — the dialog itself stays
+  // clickable. Next is already engine-guarded while a decision is pending
+  // (nextPhase refuses), so no phase can advance under the prompt.
+  box.classList.toggle('click-through', pd.kind === 'sleep_pick');
   box.querySelectorAll('[data-p]').forEach(function (b) {
     b.onclick = function () {
       var k = b.getAttribute('data-p'), u = b.getAttribute('data-u');
@@ -2114,6 +2142,9 @@ function popUp(msg, infoKey, opts) {
   var infoBtn = el('popup-info');
   infoBtn.style.display = (popupInfoKey && RULE_INFO[popupInfoKey]) ? '' : 'none';
   infoBtn.textContent = 'ⓘ Info';
+  // confirmRestart() relabels this button to "Restart" — reset it here so
+  // the relabel never leaks into a later popup (round 14).
+  el('popup-ok').textContent = 'OK';
   el('popup-ok').onclick = function () { closePopup(); if (opts.onOk) opts.onOk(); };
   el('popup-close').onclick = function () { closePopup(); if (opts.onOk) opts.onOk(); };
   el('popup').style.display = 'flex';

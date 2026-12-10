@@ -149,6 +149,12 @@ img.facedown { filter: brightness(.95); }
   position: fixed; inset: 0; background: rgba(0,0,0,.72); z-index: 60;
   display: flex; align-items: center; justify-content: center;
 }
+/* Sleep targeting (round 14): the prompt's targets live on the board, so
+   the backdrop lets clicks fall through to the cards for this decision
+   only — the dialog itself stays clickable. Every other pending decision
+   keeps the blocking backdrop. */
+#pending.click-through { pointer-events: none; }
+#pending.click-through .pending-box { pointer-events: auto; }
 .pending-box { background: var(--panel); border: 2px solid var(--violet); border-radius: 12px; padding: 24px; max-width: 560px; }
 .pending-box h3 { margin-top: 0; color: var(--violet); }
 .audit { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }

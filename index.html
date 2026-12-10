@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MYTHOS: Hostile Takeover — Play the Beta">
 <meta name="twitter:description" content="A horror card battler where middle management is literal. Play free in your browser.">
-<link rel="stylesheet" href="style.css?v=round13">
+<link rel="stylesheet" href="style.css?v=round14">
 <script>
 /* Early error trap: runs before game scripts. Any load failure surfaces the
    loader's Report button instead of a dead page. */
@@ -156,7 +156,7 @@ window.addEventListener('unhandledrejection', function (e) {
       <li><b>Characters</b> never attack but can block. At 0 personal sanity they <b>burn out</b> — prime ritual fuel.</li>
       <li><b>Asleep</b> characters can't attack, block, or use abilities until they wake — but they still provide <b>Control</b> for leashes.</li>
       <li><b>Rituals</b> need a ritual site (Altar/Grove) + a burned-out character sacrificed. One per turn.</li>
-      <li><b>Double-click</b> any card image to zoom it. <b>Long-press and drag</b> a hand card to your field or a staging slot to play it, or to the discard pile. Use the <b>Flip</b> button in a card's detail view to turn it over.</li>
+      <li><b>Double-click</b> any card image to zoom it. <b>Long-press and drag</b> a hand card to your field or a staging slot to play it, or to the discard pile. Use the <b>Flip</b> button in a card's detail view to turn it over — flipping is cosmetic, it doesn't change what the card does.</li>
     </ul>
   </details>
     <button class="menu-back" data-back="menu-main">← Back to menu</button>
@@ -254,17 +254,17 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
-<script src="data.js?v=round13"></script>
-<script src="engine.js?v=round13"></script>
-<script src="ai.js?v=round13"></script>
-<script src="net.js?v=round13"></script>
-<script src="ui.js?v=round13"></script>
+<script src="data.js?v=round14"></script>
+<script src="engine.js?v=round14"></script>
+<script src="ai.js?v=round14"></script>
+<script src="net.js?v=round14"></script>
+<script src="ui.js?v=round14"></script>
 <!-- Firebase (identity, collections, stats). Fails soft to offline mode. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=round13"></script>
-<script src="firebase.js?v=round13"></script>
+<script src="firebase-config.js?v=round14"></script>
+<script src="firebase.js?v=round14"></script>
 <script>
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE_CONFIG) {
     window.MYTHOS_FIREBASE.init(window.MYTHOS_FIREBASE_CONFIG);
