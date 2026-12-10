@@ -980,9 +980,13 @@ function statParts(uid) {
     // showed FREE Control, so the counts looked like they disagreed
     // ("Ctl 3" on a character already holding a 2-leash abomination).
     // Show the free count on the card itself whenever some is used.
+    // Round 17: compare against total capacity (controlCap), not printed
+    // Control — Pax's +1 body is capacity too, so "free < ctl" hid his
+    // first used slot. Free-leash (leash 0) creatures use nothing, so the
+    // caption correctly stays plain for them.
     var ctl = E.effControl(S, uid), free = E.freeControl(S, uid);
     var ctlStr = 'Ctl ' + ctl;
-    if (it.psan > 0 && free >= 0 && free < ctl) ctlStr += ' (' + free + ' free)';
+    if (it.psan > 0 && free >= 0 && free < E.controlCap(S, uid)) ctlStr += ' (' + free + ' free)';
     parts.push('Cost ' + d.cost, ctlStr, 'San ' + it.psan + '/' + it.maxPsan);
   }
   // Flesh shows current/max (not base): a damaged creature must look

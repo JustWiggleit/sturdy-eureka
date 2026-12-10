@@ -215,6 +215,17 @@ function freeControl(st, charUid) {
   return effControl(st, charUid) + extra - used;
 }
 
+// Total Control capacity of a character (printed Control + Pax's +1 body).
+// Round 17: the card caption shows "(n free)" whenever some capacity is
+// used, so it must compare free Control against capacity, not against
+// printed Control alone — Pax's +1 body meant his caption stayed plain
+// "Ctl 2" after his first leash (free 2 was not < ctl 2), hiding that a
+// slot was used. Staging leashes already counted here (see freeControl).
+function controlCap(st, charUid) {
+  var ch = st.inst[charUid];
+  return effControl(st, charUid) + (ch.def === 52 ? 1 : 0);
+}
+
 function effUpkeep(st, uid) {
   var it = st.inst[uid], d = D(it.def);
   var u = d.upkeep || 0;
@@ -1468,6 +1479,7 @@ MYTHOS.effControl = effControl;
 MYTHOS.effUpkeep = effUpkeep;
 MYTHOS.playCost = playCost;
 MYTHOS.freeControl = freeControl;
+MYTHOS.controlCap = controlCap;
 MYTHOS.legalTargets = legalTargets;
 MYTHOS.canAttack = canAttack;
 MYTHOS.canBlock = canBlock;

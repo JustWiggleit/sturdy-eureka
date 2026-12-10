@@ -94,7 +94,13 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .hcard.playable img { border-color: var(--gold); box-shadow: 0 0 10px rgba(201,162,39,.45); }
 .hcard.sel img { outline: 3px solid var(--gold); }
 .bcard .bstats, .hcard .bstats {
-  font-size: 11px; color: var(--dim); text-align: center; margin-top: 2px; max-width: var(--card-w);
+  /* Round 17: 10px (was 11px) — the four-stat abomination caption
+     ("Cost 1 · P 1 · F 1/1 · Upk 0") ran a few px past the card edge in
+     wider fonts (Georgia), clipping its last character. At 10px the full
+     four-stat line fits the 128px desktop card on one line in both
+     DejaVu and Georgia-width rendering, and it still wraps cleanly
+     between stats at narrower card widths. */
+  font-size: 10px; color: var(--dim); text-align: center; margin-top: 2px; max-width: var(--card-w);
 }
 /* a stat never splits mid-stat; wrapping happens only at the · separators */
 .bstats .stat { white-space: nowrap; }
