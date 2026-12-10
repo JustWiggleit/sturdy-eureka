@@ -736,7 +736,7 @@ function renderBoard() {
   }
   var h = '';
   h += '<div id="phase-banner">' + phaseBanner() + '</div>';
-  // Foe zone: header, face-down hand, slim staging row (backs only).
+  // Foe zone: header, face-down hand, face-up staging row (round 13).
   h += '<div class="pzone foe">' + zoneHeadHTML(foe, true) + foeHandHTML(foe) + stagingHTML(foe, true) + '</div>';
   // ONE combined battlefield: a single arena frame, foe cards on top,
   // player cards below (dashed divider between). Cards sit here once they
@@ -842,24 +842,19 @@ function stagingCardHTML(uid) {
     '<div class="bstats">' + statLineHTML(uid) + '</div>';
   return flipWrap(uid, 'staging', front, 'bcard staged');
 }
-// Slim staging row: 5 slots, always visible, on both sides. The foe's
-// staging shows card backs only; the player's shows the real cards.
+// Slim staging row: 5 slots, always visible, on both sides. Both sides
+// show the real cards face-up (round 13, Joshua's call: backs only in
+// the opponent's hand; face-up in staging). The foe's staging card still
+// carries its uid and zone, so it can be tapped as a target (round 7,
+// bug D4: a foe staging character is a legal sleep/heal target and must
+// be clickable). flipWrap adds the gold target ring for legal targets.
 function stagingHTML(pi, isFoe) {
   var pl = S.players[pi];
   var cells = '';
   for (var i = 0; i < 5; i++) {
     var u = pl.staging[i];
     if (u) {
-      cells += '<div class="staging-slot filled">' +
-        (isFoe
-          // The foe's staging card is a face-down back — no name, no face —
-          // but it still carries its uid and zone, so it can be tapped as a
-          // target (round 7, bug D4: a foe staging character is a legal
-          // sleep/heal target and must be clickable). bindBoard already
-          // binds every [data-uid] element. The uid alone reveals nothing:
-          // no name or card face is in the DOM for this element.
-          ? '<img class="mini facedown staging-back' + (legalTargetSet && legalTargetSet[u] ? ' targetable' : '') + '" data-uid="' + u + '" data-zone="staging" src="' + DATA.cardBack + '" alt="card back">'
-          : stagingCardHTML(u)) + '</div>';
+      cells += '<div class="staging-slot filled">' + stagingCardHTML(u) + '</div>';
     } else {
       cells += '<div class="staging-slot"></div>';
     }
@@ -1497,10 +1492,10 @@ function onCardClick(uid, zone) {
       return afterAction();
     }
   }
-  // A foe's face-down staging card has no detail view: its identity is
-  // hidden. Tapping it outside a targeting/sleep prompt does nothing
-  // (round 7, bug D4: the back is clickable so it can be picked as a
-  // target, but it must never reveal its face).
+  // A foe staging card has no detail view on a plain tap: the tap is
+  // reserved for picking it as a target (round 7, bug D4). Its face and
+  // stats are already visible on the card itself (round 13: staging is
+  // face-up on both sides), so skipping the modal hides nothing.
   if (zone === 'staging' && S.inst[uid].controller !== me) return;
   openDetail(uid, zone);
 }
@@ -1728,8 +1723,9 @@ function renderPending() {
   } else if (pd.kind === 'sleep_pick') {
     // Board characters (both sides) and your own staging characters are
     // listed by name. A foe character waiting in staging is NOT named here
-    // — its card back hides its identity — but it can still be picked by
-    // tapping its card on the board (round 7, bug D4).
+    // — pick it by tapping its (face-up) card on the board instead
+    // (round 7, bug D4). Its face is visible in staging since round 13;
+    // the list just doesn't name it.
     var legal = E.legalTargets(S, me, 'any_char');
     var chars = S.players[0].chars.concat(S.players[1].chars)
       .concat(S.players[me].staging.filter(function (u) { return Dd(u).type === 'Character'; }))
