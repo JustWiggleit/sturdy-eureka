@@ -746,8 +746,9 @@ function renderBoard() {
     '<div class="field-divider"></div>' +
     '<div class="field-half me-half"><div class="field-sublabel">MAIN BATTLEFIELD</div>' + fieldCardsHTML(me, false) + '</div></div>';
   h += '<div id="midbar">' + midBarHTML() + '</div>';
-  // Player zone: header, slim staging row, hand HUD, palm sanity chip.
-  h += '<div class="pzone me">' + zoneHeadHTML(me, false) + stagingHTML(me, false) + handHUDHTML(me) + palmHTML(me) +
+  // Player zone: header, slim staging row, hand HUD, palm sanity chip,
+  // rituals progress bar (always visible, 0/3 from match start).
+  h += '<div class="pzone me">' + zoneHeadHTML(me, false) + stagingHTML(me, false) + handHUDHTML(me) + palmHTML(me) + ritualsBarHTML(me) +
     (S.phase === 'upkeep' && S.active === me ? upkeepHTML(me) : '') + '</div>';
   el('board').innerHTML = h;
   renderTopbar();
@@ -893,6 +894,20 @@ function palmHTML(pi) {
   // overlapping the bottom edge of the hand row. HUD representation only —
   // no hand imagery.
   return '<div class="palm"><span class="palm-num">' + pl.sanity + '</span><span class="palm-label">SANITY</span></div>';
+}
+// Rituals progress bar (round 12): always-visible bottom-edge indicator
+// of the viewing player's ritual progress — 3 moon pips that fill gold
+// as rituals complete, with an n/3 count. Visible from match start at
+// 0/3 (the old header chip only rendered once ritualsDone was non-empty,
+// so a player at 0/3 had no rituals display at all). Rendered from
+// renderBoard on every refresh, so it tracks ritualsDone live. HUD only.
+function ritualsBarHTML(pi) {
+  var pl = S.players[pi];
+  var pips = '';
+  for (var i = 0; i < 3; i++) {
+    pips += '<span class="ritual-pip' + (i < pl.ritualsDone.length ? ' done' : '') + '">☽</span>';
+  }
+  return '<div class="rituals-bar" title="Rituals completed: ' + pl.ritualsDone.length + ' of 3 — complete 3 rituals to win"><span class="rituals-label">RITUALS</span>' + pips + '<span class="rituals-count">' + pl.ritualsDone.length + '/3</span></div>';
 }
 
 function statParts(uid) {

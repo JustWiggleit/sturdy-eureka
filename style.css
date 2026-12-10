@@ -477,6 +477,20 @@ body.dragging .pzone.me .staging-slot.drop-over {
   text-shadow: 0 0 10px #5aa9e6, 0 0 22px rgba(90,169,230,.7);
 }
 .palm-label { display: block; font-size: 9px; letter-spacing: 3px; color: var(--dim); }
+/* rituals progress bar: always-visible bottom-edge indicator under the
+   palm chip — 3 moon pips (gold when a ritual is complete, dim when
+   not) plus an n/3 count. Centered pill, width max-content, so it can
+   never add horizontal overflow; it re-renders with the board on every
+   refresh, so it tracks ritualsDone live. */
+.rituals-bar {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: max-content; max-width: 100%; margin: 10px auto 2px; padding: 4px 14px;
+  border-radius: 999px; border: 1px solid #3a3a48; background: rgba(122,95,168,.08);
+}
+.rituals-label { font-size: 9px; letter-spacing: 3px; color: var(--dim); }
+.ritual-pip { font-size: 16px; line-height: 1; color: #3a3a48; }
+.ritual-pip.done { color: var(--gold); text-shadow: 0 0 8px rgba(201,162,39,.8); }
+.rituals-count { font-size: 12px; font-weight: bold; color: var(--violet); }
 /* standee: abominations on the board stand upright on the card — slight lift
    plus a base shadow ellipse */
 .bcard.standee { transform: translateY(-4px); isolation: isolate; /* stacking context keeps the ::after shadow above the field bg, behind the card */ }
