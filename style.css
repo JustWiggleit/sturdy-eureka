@@ -192,6 +192,10 @@ img.facedown { filter: brightness(.95); }
 .pile-grid { display: flex; flex-wrap: wrap; gap: 10px; }
 .pile-item { width: 76px; text-align: center; font-size: 11px; line-height: 1.25; }
 .pile-item img { width: 76px; height: auto; border-radius: 4px; border: 1px solid #3a3a4a; }
+/* Round 16: in Reclamation pick mode the discard cards are live targets —
+   same gold ring as a targetable board card, plus a pointer cursor. */
+.pile-item.targetable { cursor: pointer; }
+.pile-item.targetable img { outline: 2px solid var(--gold); outline-offset: 2px; box-shadow: 0 0 14px rgba(255, 205, 100, .65); }
 .pile-item .pile-count { color: var(--gold); font-weight: bold; }
 .deckpile, .discardpile { cursor: pointer; }
 .audit { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }

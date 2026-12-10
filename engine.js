@@ -185,24 +185,32 @@ function effControl(st, uid) {
   return Math.max(0, c);
 }
 
+// Leash load one abomination puts on one character. Normally the full
+// printed leash against its handler — but The Board splits its 3 leash
+// across characters (splitLeash holds the {char, n} pairs), so each
+// character is charged only its share (round 16: the old code charged
+// the full 3 to the first split character and 0 to the rest).
+function leashUsedBy(st, abUid, charUid) {
+  var ab = st.inst[abUid];
+  if (ab.splitLeash) {
+    var e = ab.splitLeash.filter(function (s) { return s.char === charUid; })[0];
+    return e ? e.n : 0;
+  }
+  return ab.leashedTo === charUid ? (D(ab.def).leash || 0) : 0;
+}
+
 // free leash capacity on a character for NEW leashes (Pax: +1 body)
 function freeControl(st, charUid) {
   var ch = st.inst[charUid];
   if (ch.psan <= 0) return -99; // burned out: no new leashes
   var used = 0, p = ch.controller, extra = 0;
   var a = st.players[p].aboms;
-  for (var i = 0; i < a.length; i++) {
-    var ab = st.inst[a[i]];
-    if (ab.leashedTo === charUid) used += (D(ab.def).leash || 0);
-  }
+  for (var i = 0; i < a.length; i++) used += leashUsedBy(st, a[i], charUid);
   // Staging abominations already hold their leash (assigned when summoned),
   // so they consume Control while they wait — otherwise a character could
   // be over-leashed several times over before anything advances.
   var sg = st.players[p].staging;
-  for (var j = 0; j < sg.length; j++) {
-    var sab = st.inst[sg[j]];
-    if (sab.leashedTo === charUid) used += (D(sab.def).leash || 0);
-  }
+  for (var j = 0; j < sg.length; j++) used += leashUsedBy(st, sg[j], charUid);
   if (ch.def === 52) extra = 1; // Pax: one additional abomination
   return effControl(st, charUid) + extra - used;
 }
@@ -314,10 +322,12 @@ function healChar(st, uid, amt, src) {
 function onBurnout(st, it) {
   var d = D(it.def);
   log(st, cname(st, it.uid) + ' BURNS OUT — abilities off, prime ritual fuel.');
-  // Cinder: your characters burning out gains you 2 sanity
+  // Cinder: your characters burning out gains you 2 sanity — including
+  // Cinder herself (round 16: the card says "a character you control",
+  // and self-burnout silently paid nothing because of a self-exclusion).
   var cs = st.players[it.controller].chars;
   for (var i = 0; i < cs.length; i++) {
-    if (st.inst[cs[i]].def === 7 && cs[i] !== it.uid) {
+    if (st.inst[cs[i]].def === 7) {
       gainSanity(st, it.controller, 2, 'Cinder, VP of Salvage');
     }
   }
@@ -375,12 +385,12 @@ function reassignOrphanAbom(st, abUid, p) {
   var ab = st.inst[abUid], placed = false;
   var cs = st.players[p].chars;
   for (var i = 0; i < cs.length && !placed; i++) {
-    if (freeControl(st, cs[i]) >= (D(ab.def).leash || 0)) { ab.leashedTo = cs[i]; placed = true; }
+    if (freeControl(st, cs[i]) >= (D(ab.def).leash || 0)) { ab.leashedTo = cs[i]; ab.splitLeash = null; placed = true; }
   }
   if (!placed) {
     if (ab.zone === 'board') goFeral(st, abUid, 'handler sacrificed');
     else {
-      ab.leashedTo = null;
+      ab.leashedTo = null; ab.splitLeash = null;
       log(st, cname(st, abUid) + "'s handler is gone — it waits in staging unleashed.");
     }
   }
@@ -419,7 +429,7 @@ function goFeral(st, uid, why) {
   // (Round 5, M7: a Griselda-leashed Meeting Elemental showed P3 but hit
   // for 2, because the leash was nulled before effPower ran.)
   var pow = feralDamage(st, uid);
-  it.feral = true; it.leashedTo = null;
+  it.feral = true; it.leashedTo = null; it.splitLeash = null;
   log(st, cname(st, uid) + ' goes FERAL' + (why ? ' (' + why + ')' : '') + ' — leash snaps!');
   damagePlayer(st, it.controller, pow, cname(st, uid));
 }
@@ -963,7 +973,7 @@ function advanceStaging(st, pi) {
       var handler = st.inst[it.leashedTo];
       if (!handler || handler.zone !== 'board') {
         log(st, cname(st, uid) + "'s handler is gone — its leash snaps as it advances.", 'start');
-        it.leashedTo = null;
+        it.leashedTo = null; it.splitLeash = null;
       }
     }
     it.zone = 'board'; it.justEntered = false;
@@ -1053,7 +1063,9 @@ function playCard(st, pi, uid, opts) {
         log(st, pl.name + ' is refunded ' + cost + ' sanity (The Board leash split was invalid).');
         return { ok: false, error: 'The Board needs its 3 leash split across characters with free Control.' };
       }
-      it.splitLeash = split.map(function (s) { return s.char; });
+      // Keep the whole split ({char, n} pairs), not just the characters:
+      // freeControl charges each handler only its share (round 16).
+      it.splitLeash = split;
       it.leashedTo = split[0].char;
       moveToStaging(st, it); // The Board waits in staging like any creature
     } else {
@@ -1235,14 +1247,14 @@ MYTHOS.performRitual = function (st, pi, uid, opts) {
     if (opts.leashTo) {
       var cs = st.players[pi].chars;
       for (var i = 0; i < cs.length && !placed; i++)
-        if (cs[i] === opts.leashTo && freeControl(st, cs[i]) >= leash) { t.leashedTo = cs[i]; placed = true; }
+        if (cs[i] === opts.leashTo && freeControl(st, cs[i]) >= leash) { t.leashedTo = cs[i]; t.splitLeash = null; placed = true; }
     } else {
       var cs2 = st.players[pi].chars;
       for (var j = 0; j < cs2.length && !placed; j++)
-        if (freeControl(st, cs2[j]) >= leash) { t.leashedTo = cs2[j]; placed = true; }
+        if (freeControl(st, cs2[j]) >= leash) { t.leashedTo = cs2[j]; t.splitLeash = null; placed = true; }
     }
     pl.aboms.push(opts.target);
-    if (!placed) { t.feral = true; t.leashedTo = null; log(st, cname(st, opts.target) + ' enters feral under ' + pl.name + ' (no free Control).'); }
+    if (!placed) { t.feral = true; t.leashedTo = null; t.splitLeash = null; log(st, cname(st, opts.target) + ' enters feral under ' + pl.name + ' (no free Control).'); }
     else log(st, pl.name + ' gains control of ' + cname(st, opts.target) + '.');
   } else if (it.def === 41) { // Poison Pill
     pl.shield += 5;
@@ -1264,9 +1276,9 @@ MYTHOS.performRitual = function (st, pi, uid, opts) {
     [opts.target, opts.target2].forEach(function (x) {
       var xi = st.inst[x], lc = D(xi.def).leash || 0, ok = false;
       st.players[xi.controller].chars.forEach(function (c) {
-        if (!ok && freeControl(st, c) >= lc) { xi.leashedTo = c; ok = true; }
+        if (!ok && freeControl(st, c) >= lc) { xi.leashedTo = c; xi.splitLeash = null; ok = true; }
       });
-      if (!ok) { xi.feral = true; xi.leashedTo = null; }
+      if (!ok) { xi.feral = true; xi.leashedTo = null; xi.splitLeash = null; }
     });
     log(st, 'The Pivot: ' + D(A.def).name + ' and ' + D(B.def).name + ' swap controllers (strategic realignment).');
   } else if (it.def === 56) { // Going Private
@@ -1448,6 +1460,7 @@ MYTHOS.restore = function (snap) { return snap; };
 
 /* Public API used by AI / UI / tests */
 MYTHOS.playCard = playCard;
+MYTHOS.abilReady = abilReady;
 MYTHOS.effPower = effPower;
 MYTHOS.feralDamage = feralDamage;
 MYTHOS.effFlesh = effFlesh;

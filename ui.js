@@ -975,7 +975,16 @@ function ritualsBarHTML(pi) {
 
 function statParts(uid) {
   var d = Dd(uid), it = S.inst[uid], parts = [];
-  if (d.type === 'Character') parts.push('Cost ' + d.cost, 'Ctl ' + E.effControl(S, uid), 'San ' + it.psan + '/' + it.maxPsan);
+  if (d.type === 'Character') {
+    // Round 16: the board showed TOTAL Control while the leash modal
+    // showed FREE Control, so the counts looked like they disagreed
+    // ("Ctl 3" on a character already holding a 2-leash abomination).
+    // Show the free count on the card itself whenever some is used.
+    var ctl = E.effControl(S, uid), free = E.freeControl(S, uid);
+    var ctlStr = 'Ctl ' + ctl;
+    if (it.psan > 0 && free >= 0 && free < ctl) ctlStr += ' (' + free + ' free)';
+    parts.push('Cost ' + d.cost, ctlStr, 'San ' + it.psan + '/' + it.maxPsan);
+  }
   // Flesh shows current/max (not base): a damaged creature must look
   // damaged on the card itself, not just in the log.
   if (d.type === 'Abomination') {
@@ -1418,7 +1427,10 @@ function midBarHTML() {
         (blk ? ' <b>blocked by ' + esc(cname(blk)) + '</b>' : ' <i>unblocked</i>') + '</span>';
     }).join(' · ') + '</div>';
   }
-  if (targeting) h += '<div class="target-banner">Choose a target for <b>' + esc(targeting.label) + '</b> (click a highlighted card) <button id="btn-cancel-target">Cancel</button></div>';
+  if (targeting) {
+    if (targeting.spec === 'own_discard') h += '<div class="target-banner">Choose a card from <b>your discard pile</b> for <b>' + esc(targeting.label) + '</b> (2◈) <button id="btn-cancel-target">Cancel</button></div>';
+    else h += '<div class="target-banner">Choose a target for <b>' + esc(targeting.label) + '</b> (click a highlighted card) <button id="btn-cancel-target">Cancel</button></div>';
+  }
   // A selected blocker is shown in-flow (round 5, bug 8): the toast alone
   // is transient, and a center-screen popup must never be the only place
   // the selection state lives.
@@ -1456,7 +1468,7 @@ function bindBoard() {
     };
   });
   var nb = el('btn-next2'); if (nb) nb.onclick = onNextPhase;
-  var ct = el('btn-cancel-target'); if (ct) ct.onclick = function () { targeting = null; refresh(); };
+  var ct = el('btn-cancel-target'); if (ct) ct.onclick = function () { targeting = null; closePileModal(); refresh(); };
 }
 
 function bindCardZoom() {
@@ -1587,6 +1599,7 @@ function onCardClick(uid, zone) {
 
 function fireTargeted(targetUid) {
   var t = targeting; targeting = null;
+  closePileModal(); // a discard-pile pick closes its modal (round 16)
   var me = meIndex(), r;
   if (t.kind === 'play') r = E.playCard(S, me, t.uid, { target: targetUid });
   else if (t.kind === 'activate') r = E.activate(S, me, t.uid, targetUid);
@@ -1640,7 +1653,21 @@ function openDetail(uid, zone) {
   }
   if (zone === 'board' && it.controller === me) {
     var ab = E.activatedInfo(S, uid);
-    if (ab && S.phase === 'main' && S.active === me) h += '<button data-m="activate">Use: ' + esc(ab.name) + '</button>';
+    if (ab && S.phase === 'main' && S.active === me) {
+      // Round 16: an asleep / burned-out character's Use button used to
+      // open the targeting prompt anyway — the modal text says it "cannot
+      // attack, block, or use abilities". Gate on abilReady (the engine
+      // already refuses in MYTHOS.activate, but the UI opened targeting
+      // before ever calling it). A disabled button + reason, same pattern
+      // as the Play / ritual buttons above.
+      if (E.abilReady(S, uid)) h += '<button data-m="activate">Use: ' + esc(ab.name) + '</button>';
+      else {
+        var abilWhy = it.psan <= 0 ? 'Burned out — cannot use abilities.' :
+          (it.asleepUntil >= S.turn ? 'Asleep — cannot use abilities until it wakes.' :
+          'Buried in red tape — cannot use abilities.');
+        h += '<button disabled title="' + esc(abilWhy) + '">Use: ' + esc(ab.name) + '</button><div class="btn-why">' + esc(abilWhy) + '</div>';
+      }
+    }
     if (it.feral && S.phase === 'main') h += '<button data-m="releash">Re-leash (2◈)</button>';
     if (d.type === 'Abomination' && S.phase === 'attack' && S.active === me && E.canAttack(S, uid))
       h += '<button data-m="attack">Attack</button>';
@@ -1673,7 +1700,19 @@ function detailAction(m, uid, zone) {
   }
   if (m === 'activate') {
     var ab = E.activatedInfo(S, uid);
-    if (ab.target) { targeting = { kind: 'activate', uid: uid, spec: ab.target, label: ab.name }; closeDetail(); return refresh(); }
+    // Defense in depth for the openDetail gate above: never open the
+    // targeting prompt for a character that cannot use abilities right now.
+    if (!E.abilReady(S, uid)) { popUp('That character cannot use abilities right now.', null); return; }
+    if (ab.target) {
+      targeting = { kind: 'activate', uid: uid, spec: ab.target, label: ab.name };
+      closeDetail();
+      refresh();
+      // Reclamation targets live in the discard pile, not on the board
+      // (round 16): open the pile modal as the picker — the banner alone
+      // left the player with no highlighted card to click.
+      if (ab.target === 'own_discard') showPile(me, 'discard');
+      return;
+    }
     r = E.activate(S, me, uid);
     if (!r.ok) popUp(esc(r.error), null);
     closeDetail(); return afterAction();
@@ -1699,12 +1738,50 @@ function detailAction(m, uid, zone) {
 
 function leashModal(uid, chk) {
   var opts = chk.leashOptions;
-  if (opts.length === 1 && chk.need !== 'boardsplit') {
-    var r = E.playCard(S, meIndex(), uid, { leashTo: opts[0].char });
-    if (!r.ok) popUp(esc(r.error), 'leash'); else delete flipped[uid];
-    closeDetail(); return afterAction();
-  }
+  // Round 16: NO single-option fast path. The old code auto-played when
+  // exactly one character had room, so the abomination "went straight in
+  // with no leash prompt" and the player never saw which handler took it
+  // or the free-Control count. Always show the picker.
   markDetailNarrow();
+  if (chk.need === 'boardsplit') {
+    // The Board splits its 3 leash across characters with free Control.
+    // The old modal only offered single-character buttons, and picking
+    // one called playCard with leashTo — which playCard rejects for The
+    // Board, refunding with an error. A human could never play The Board.
+    // Allocate 1 at a time, then Confirm.
+    var alloc = {}, rem = 3;
+    var freeDisp = function (c) { return Math.max(0, E.freeControl(S, c)); };
+    var renderSplit = function () {
+      var h = '<h3>Leash ' + esc(cname(uid)) + ' to:</h3><p>Split its 3 leash across characters with free Control — <b>' + rem + '</b> left to assign.</p><div class="dbtns">';
+      opts.forEach(function (o, i) {
+        var a = alloc[o.char] || 0;
+        var room = freeDisp(o.char) - a;
+        h += '<button data-i="s' + i + '"' + (rem <= 0 || room <= 0 ? ' disabled' : '') + '>+1 ' + esc(cname(o.char)) + ' [' + freeDisp(o.char) + ' free' + (a ? ', ' + a + ' assigned' : '') + ']</button>';
+      });
+      h += '</div><div class="dbtns"><button data-i="go"' + (rem > 0 ? ' disabled' : '') + '>Confirm split</button><button data-i="reset">Reset</button><button data-i="x">Cancel</button></div>';
+      el('detail-body').innerHTML = h;
+      el('detail').style.display = 'flex';
+      el('detail-body').querySelectorAll('[data-i]').forEach(function (b) {
+        b.onclick = function () {
+          var k = b.getAttribute('data-i');
+          if (k === 'x') { closeDetail(); return; }
+          if (k === 'reset') { alloc = {}; rem = 3; renderSplit(); return; }
+          if (k === 'go') {
+            var split = opts.filter(function (o) { return alloc[o.char]; }).map(function (o) { return { char: o.char, n: alloc[o.char] }; });
+            var r = E.playCard(S, meIndex(), uid, { split: split });
+            if (!r.ok) popUp(esc(r.error), 'leash'); else delete flipped[uid];
+            closeDetail(); afterAction(); return;
+          }
+          if (k.charAt(0) === 's') {
+            var o = opts[+k.slice(1)];
+            if (rem > 0 && (freeDisp(o.char) - (alloc[o.char] || 0)) > 0) { alloc[o.char] = (alloc[o.char] || 0) + 1; rem--; renderSplit(); }
+          }
+        };
+      });
+    };
+    renderSplit();
+    return;
+  }
   var h = '<h3>Leash ' + esc(cname(uid)) + ' to:</h3><div class="dbtns">';
   opts.forEach(function (o, i) {
     h += '<button data-i="' + i + '">' + esc(cname(o.char)) + (o.foe ? ' (ENEMY — infiltration)' : '') + ' [' + E.freeControl(S, o.char) + ' free]</button>';
@@ -1849,6 +1926,11 @@ function renderPending() {
 
 /* ---------------- flow ---------------- */
 function onNextPhase() {
+  // Round 16: the phase-intro popup is informational — the phase has
+  // already started — but Next stayed clickable under it, so one click
+  // skipped the whole Main phase before the player acted. Next does
+  // nothing until the intro is dismissed.
+  if (phaseIntroOpen) { toast('Dismiss the phase intro first — then Next.'); return; }
   // Round 7, bug D3: a Next click during the AI's turn must never advance
   // the phase machine — one queued click skipped the player's whole Defend
   // interaction (13 unblocked damage). The only exception is the AI's
@@ -2067,15 +2149,23 @@ function renderLog() {
 function showPile(pi, kind) {
   var pl = S.players[pi];
   var title = (pi === meIndex() ? 'Your ' : S.players[pi].name + "'s ") + (kind === 'deck' ? 'deck' : 'discard pile');
+  // Round 16: Reclamation targeting — the targets live in the discard
+  // pile, not on the board, so the pile modal IS the picker. When a
+  // discard-targeting prompt is live and this is the player's own discard
+  // pile, every card is a clickable target (gold ring, pointer). The old
+  // modal showed plain items with no click handler, so "Use: Reclamation"
+  // opened a prompt with no highlighted card and no way to pick one.
+  var pickMode = !!(targeting && targeting.spec === 'own_discard' && kind === 'discard' && pi === meIndex());
   var body = '';
   if (kind === 'discard') {
     var uids = pl.discard.slice().reverse(); // most recent first
     if (!uids.length) body = '<p class="pile-sub">Empty — nothing discarded yet.</p>';
-    else body = '<p class="pile-sub">' + uids.length + ' card' + (uids.length === 1 ? '' : 's') + ' — most recent first.</p><div class="pile-grid">' +
+    else body = '<p class="pile-sub">' + uids.length + ' card' + (uids.length === 1 ? '' : 's') + ' — most recent first.' + (pickMode ? ' <b>Click a card to reclaim it (2◈).</b>' : '') + '</p><div class="pile-grid">' +
       uids.map(function (u) {
         var d = cardDef(S.inst[u].def);
-        return '<div class="pile-item"><img src="' + imgFor(u) + '" alt="' + esc(d.name) + '"><div>' + esc(d.name) + '</div></div>';
+        return '<div class="pile-item' + (pickMode ? ' targetable' : '') + '"' + (pickMode ? ' data-uid="' + u + '"' : '') + '><img src="' + imgFor(u) + '" alt="' + esc(d.name) + '"><div>' + esc(d.name) + '</div></div>';
       }).join('') + '</div>';
+    if (pickMode) body += '<div class="dbtns"><button id="btn-cancel-pick">Cancel Reclamation</button></div>';
   } else {
     var counts = {};
     pl.deck.forEach(function (u) { var id = S.inst[u].def; counts[id] = (counts[id] || 0) + 1; });
@@ -2093,6 +2183,17 @@ function showPile(pi, kind) {
   el('pile-title').textContent = title;
   el('pile-body').innerHTML = body;
   el('pile-modal').style.display = 'flex';
+  if (pickMode) {
+    // Clicking a discard card fires the Reclamation targeting (pays 2◈,
+    // returns the card to hand — validated by the engine in fireTargeted).
+    el('pile-body').querySelectorAll('[data-uid]').forEach(function (n) {
+      n.onclick = function () { closePileModal(); fireTargeted(n.getAttribute('data-uid')); };
+    });
+    // Closing the pile (✕ / backdrop) leaves targeting live — the banner
+    // stays and the pile can be re-opened. This button cancels outright.
+    var cb = el('btn-cancel-pick');
+    if (cb) cb.onclick = function () { targeting = null; closePileModal(); refresh(); };
+  }
 }
 function closePileModal() { el('pile-modal').style.display = 'none'; }
 
@@ -2193,6 +2294,11 @@ var popupTimer = null;
 var popupLastMsg = '';
 var popupInfoKey = null;
 var popupShowingInfo = false;
+// Round 16: true while the first-time phase-intro popup is on screen.
+// Next must not advance under it (a click skipped the whole Main phase
+// once). Set by maybePhasePopup, cleared by any closePopup / popUp /
+// forceClearOverlays.
+var phaseIntroOpen = false;
 
 function isAITurn() { return mode === 'ai' && S && !S.winner && S.active === aiIdx; }
 
@@ -2217,6 +2323,7 @@ var PHASE_INTRO = {
 function forceClearOverlays() {
   clearTimeout(popupTimer);
   popupShowingInfo = false;
+  phaseIntroOpen = false; // the phase intro is hidden with #popup below
   clearDragTimers();
   // Transient interaction state is phase-owned too: a targeting banner, a
   // selected blocker, a selected hand card, or a discard prompt left over
@@ -2266,10 +2373,12 @@ function maybePhasePopup() {
   // During AI turns the pop-up auto-dismisses (see popUp); on the human's
   // turn it waits for OK. Either way it never blocks the game loop.
   popUp(PHASE_INTRO[S.phase], S.phase);
+  phaseIntroOpen = true; // Next is inert until this is dismissed (round 16)
 }
 
 function popUp(msg, infoKey, opts) {
   opts = opts || {};
+  phaseIntroOpen = false; // any new popup replaces whatever was showing
   popupLastMsg = msg;
   popupInfoKey = infoKey || null;
   popupShowingInfo = false;
@@ -2291,6 +2400,7 @@ function closePopup() {
   clearTimeout(popupTimer);
   el('popup').style.display = 'none';
   popupShowingInfo = false;
+  phaseIntroOpen = false;
 }
 function togglePopupInfo() {
   if (!popupInfoKey || !RULE_INFO[popupInfoKey]) return;
