@@ -39,6 +39,101 @@ function afford(st, pi, cost) {
   return st.players[pi].sanity > cost + sanityBuffer(st, pi);
 }
 
+// Death-trigger abominations (engine destroyAbom): 9 Intern (+1 sanity),
+// 35 Exit Interview (draw 2), 19 Whistleblower (foe discards at random).
+function deathTriggerDef(defId) { return defId === 9 || defId === 35 || defId === 19; }
+// What going feral costs: the snap hit (power, doubled for Shadow IT)
+// plus the attack-phase feral hit, plus 2 to re-leash it later if the
+// creature is worth reclaiming (power >= 1 — a 0-power creature is not).
+function feralCost(st, uid) {
+  var it = st.inst[uid], pow = E.effPower(st, uid);
+  var hit = it.def === 36 ? pow * 2 : pow; // Shadow IT was never approved
+  return 2 * hit + (pow >= 1 ? 2 : 0);
+}
+// Cheapest ritual fuel: the burned-out character whose sacrifice strands
+// the least board power (a board abomination with no other handler goes
+// feral when its handler is sacrificed). Staging abominations cost
+// nothing — they advance unleashed, not feral. A sole character costs
+// extra: sacrificing it strands the hand until a new character is played.
+function bestFuel(st, pi, fuel) {
+  var best = null, bestScore = Infinity;
+  fuel.forEach(function (c) {
+    var score = 0;
+    var mine = st.players[pi].aboms.filter(function (a) {
+      return st.inst[a].leashedTo === c;
+    });
+    mine.forEach(function (a) {
+      var lc = Dd(a, st).leash || 0;
+      var canReassign = st.players[pi].chars.some(function (x) {
+        return x !== c && E.freeControl(st, x) >= lc;
+      });
+      if (!canReassign) score += E.effPower(st, a);
+    });
+    if (st.players[pi].chars.length <= 1) score += 3;
+    if (score < bestScore) { bestScore = score; best = c; }
+  });
+  return best || fuel[0];
+}
+// Is this ritual worth its sanity cost + a burned-out character? The
+// sacrifice itself is cheap (the character is already spent), so the
+// question is the ritual's side effect. Called with the opts the AI would
+// use (target/target2/leashTo already chosen).
+function ritualWorthIt(st, pi, rid, opts) {
+  var me = st.players[pi], foe = st.players[1 - pi];
+  if (rid === 42) { // The Acquisition: only when it destroys at least as much of theirs as ours
+    return foe.aboms.length >= me.aboms.length;
+  }
+  if (rid === 40) { // Tender Offer: needs a leash for the prize, and a prize worth stealing
+    if (!opts.leashTo) return false;
+    return E.effPower(st, opts.target) >= 3;
+  }
+  if (rid === 55) { // The Pivot: only a real upgrade — their best for our worst — and leashable after the swap
+    if (!opts.target || !opts.target2) return false;
+    if (E.effPower(st, opts.target) <= E.effPower(st, opts.target2)) return false;
+    var need = Dd(opts.target, st).leash || 0;
+    var handler = st.inst[opts.target2].leashedTo;
+    var freed = handler ? (Dd(opts.target2, st).leash || 0) : 0;
+    return me.chars.some(function (c) {
+      return E.freeControl(st, c) + (c === handler ? freed : 0) >= need;
+    });
+  }
+  if (rid === 39) { // Burn Rate: skip if it would burn out a character with an activated ability
+    // (burnout itself does NOT strand abominations — only leaving play
+    // does — but it switches the character's abilities off for good).
+    return !me.chars.some(function (c) {
+      var it = st.inst[c];
+      return it.psan > 0 && it.psan <= 2 && E.activatedInfo(st, c);
+    });
+  }
+  return true; // Poison Pill (41), Going Private (56): no harmful side effect
+}
+// Loose "can the AI do anything at all" check for the fast-path pass.
+// Deliberately loose (playCost < sanity, base ability cost without the
+// NDA +1): it only fires when NOTHING is possible even by the loosest
+// measure, so it can never skip a turn where the real loop would act.
+function aiCanDoAnything(st, pi) {
+  var pl = st.players[pi];
+  var i, j, k, m;
+  for (i = 0; i < pl.hand.length; i++) {
+    if (E.playCost(st, pi, st.inst[pl.hand[i]].def) < pl.sanity) return true;
+  }
+  var base = { 1: 2, 2: 1, 3: 3, 4: 2, 5: 1, 7: 2 };
+  for (j = 0; j < pl.chars.length; j++) {
+    var ab = E.activatedInfo(st, pl.chars[j]);
+    if (ab && base[st.inst[pl.chars[j]].def] < pl.sanity) return true;
+  }
+  for (k = 0; k < pl.aboms.length; k++) {
+    var f = pl.aboms[k];
+    if (st.inst[f].feral && pl.sanity > 4) {
+      var lc = Dd(f, st).leash || 0;
+      for (m = 0; m < pl.chars.length; m++) {
+        if (E.freeControl(st, pl.chars[m]) >= lc) return true;
+      }
+    }
+  }
+  return false;
+}
+
 AI.mulliganDecision = function (st, pi) {
   // mulligan if no character in opening hand
   return !handOf(st, pi).some(function (u) { return Dd(u, st).type === 'Character'; });
@@ -52,13 +147,21 @@ AI.upkeep = function (st, pi) {
   list.forEach(function (u, i) {
     var uck = E.effUpkeep(st, u);
     var useStaple = hasStaple && i === 0 && uck > 0;
-    // Pay any upkeep the AI survives: going feral costs the creature's
-    // power TWICE (the snap hit + the attack-phase feral hit), strictly
-    // worse than paying any survivable upkeep. The > 0 guard means the AI
-    // never pays itself to death (round 5: the M3 5→-5 death was feral
-    // double-hits, not upkeep payment — this rule could not pay to death
-    // before either, and still cannot).
-    var pay = uck === 0 || (st.players[pi].sanity - uck > 0);
+    var effUck = useStaple ? Math.max(0, uck - 1) : uck;
+    // Pay any upkeep the AI survives — going feral costs the creature's
+    // power twice (the snap hit + the attack-phase feral hit) plus 2 to
+    // re-leash it, so paying is almost always cheaper. The > 0 guard means
+    // the AI never pays itself to death (round 5: the M3 5→-5 death was
+    // feral double-hits, not upkeep payment).
+    // EXCEPTION (round 6, deliberate feral): when going feral costs LESS
+    // than the upkeep — a 0-power creature (e.g. a Layoff Swarm with
+    // nothing burned out) hits for 0 and is not worth reclaiming — skip
+    // the upkeep on purpose instead of paying sanity for nothing.
+    var canPay = st.players[pi].sanity - effUck > 0;
+    var worthPaying = feralCost(st, u) >= effUck;
+    var pay = effUck === 0 || (canPay && worthPaying);
+    if (!pay && canPay && effUck > 0)
+      E.log(st, st.players[pi].name + ' lets ' + Dd(u, st).name + ' go feral — its upkeep (' + effUck + '◈) costs more than the creature is worth.');
     E.upkeepAction(st, pi, u, pay, useStaple);
     if (st.pending && st.pending.player === pi) AI.decide(st);
   });
@@ -97,11 +200,23 @@ function tryPlay(st, pi, uid, extra, played) {
 
 AI.main = function (st, pi) {
   var played = []; // cards played this main phase (for UI summaries)
+  // Fast path: a dead hand. If nothing is even loosely affordable, no
+  // ability is usable, and no feral can be re-leashed, skip the whole
+  // evaluation loop and pass explicitly (round 6) instead of churning
+  // through every step on a turn the AI cannot act on.
+  if (!aiCanDoAnything(st, pi)) {
+    E.log(st, st.players[pi].name + ' passes (nothing to play).');
+    played.passed = true;
+    return played;
+  }
   var guard = 0, acted = true;
   while (acted && guard++ < 40 && st.winner == null) {
     acted = false;
     var hand = handOf(st, pi);
-    // 1. rituals
+    // 1. rituals — sacrifice a burned-out character as fuel, but only when
+    // the ritual is worth its cost (round 6: strategic sacrifice, not
+    // ritual-for-ritual's-sake). The third ritual wins the game outright,
+    // so it is always worth it (lethal cost aside).
     for (var i = 0; i < hand.length && !acted; i++) {
       var d = Dd(hand[i], st);
       if (d.type !== 'Ritual') continue;
@@ -110,23 +225,35 @@ AI.main = function (st, pi) {
       // Never pay a lethal ritual cost: payCost kills the AI BEFORE the
       // ritual resolves, so the ritual can never complete or win the game.
       if (info.cost >= st.players[pi].sanity) continue;
-      var opts = { sac: info.fuel[0] };
+      var rid = st.inst[hand[i]].def;
+      var winning = st.players[pi].ritualsDone.length >= 2;
+      var opts = { sac: bestFuel(st, pi, info.fuel) };
       if (info.need) {
-        var tg = E.legalTargets(st, pi, info.targetSpec);
-        if (!tg.length) continue;
-        if (hand[i] && st.inst[hand[i]].def === 40) {
-          // Tender Offer: juiciest enemy abomination
-          tg.sort(function (a, b) { return E.effPower(st, b) - E.effPower(st, a); });
-        }
-        opts.target = tg[0];
-        if (st.inst[hand[i]].def === 55 && tg[1]) opts.target2 = tg[1];
-        if (st.inst[hand[i]].def === 40) {
-          var cs = st.players[pi].chars.filter(function (c) {
-            return E.freeControl(st, c) >= (Dd(opts.target, st).leash || 0);
-          });
-          if (cs[0]) opts.leashTo = cs[0];
+        if (rid === 55) { // The Pivot: their best for our worst
+          var foeAbs = E.legalTargets(st, pi, 'enemy_abom');
+          var ownAbs = E.legalTargets(st, pi, 'any_abom').filter(function (u) { return st.inst[u].controller === pi; });
+          if (!foeAbs.length || !ownAbs.length) continue;
+          foeAbs.sort(function (a, b) { return E.effPower(st, b) - E.effPower(st, a); });
+          ownAbs.sort(function (a, b) { return E.effPower(st, a) - E.effPower(st, b); });
+          opts.target = foeAbs[0];
+          opts.target2 = ownAbs[0];
+        } else {
+          var tg = E.legalTargets(st, pi, info.targetSpec);
+          if (!tg.length) continue;
+          if (rid === 40) {
+            // Tender Offer: juiciest enemy abomination
+            tg.sort(function (a, b) { return E.effPower(st, b) - E.effPower(st, a); });
+          }
+          opts.target = tg[0];
+          if (rid === 40) {
+            var cs = st.players[pi].chars.filter(function (c) {
+              return E.freeControl(st, c) >= (Dd(opts.target, st).leash || 0);
+            });
+            if (cs[0]) opts.leashTo = cs[0];
+          }
         }
       }
+      if (!winning && !ritualWorthIt(st, pi, rid, opts)) continue;
       var r = E.performRitual(st, pi, hand[i], opts);
       if (r.ok) { acted = true; played.push({ name: Dd(hand[i], st).name, cost: info.cost }); }
       if (st.pending && st.pending.player === pi) AI.decide(st);
@@ -216,13 +343,26 @@ AI.main = function (st, pi) {
       }
     }
     if (acted) continue;
-    // 8. re-leash ferals
+    // 8. re-leash ferals — only creatures worth reclaiming (power >= 1):
+    // a 0-power feral (e.g. a Layoff Swarm with nothing burned out) deals
+    // no feral damage and attacks for nothing, so 2 sanity to re-leash it
+    // is wasted (round 6).
     var ferals = st.players[pi].aboms.filter(function (u) { return st.inst[u].feral; });
     for (var f = 0; f < ferals.length && !acted; f++) {
+      if (E.effPower(st, ferals[f]) < 1) continue;
       var lc = Dd(ferals[f], st).leash || 0;
       var cs2 = st.players[pi].chars.filter(function (x) { return E.freeControl(st, x) >= lc; });
       if (cs2.length && st.players[pi].sanity > 4 && E.releash(st, pi, ferals[f], cs2[0]).ok) acted = true;
     }
+  }
+  // Explicit pass: the AI did nothing this main phase. Every successful
+  // step `continue`s out of its iteration, so the loop only runs a second
+  // iteration if the first one acted — a guard that never advanced past 1
+  // with an empty played list means nothing happened. Log it so the pass
+  // is visible in the game log instead of silent.
+  if (played.length === 0 && guard <= 1 && st.winner == null) {
+    E.log(st, st.players[pi].name + ' passes (nothing to play).');
+    played.passed = true;
   }
   return played;
 };
@@ -245,19 +385,41 @@ AI.assignBlockers = function (st, pi) {
   var mapping = {};
   st.attackers.forEach(function (a) {
     var apow = E.effPower(st, a.uid);
+    var aflesh = E.effFlesh(st, a.uid);
     var cands = st.players[pi].aboms.concat(st.players[pi].chars).filter(function (u) {
       return E.canBlock(st, u);
     });
-    // prefer a blocker that survives and kills, else a death-trigger chump, else none
+    // Score each candidate blocker as a TRADE, not just a body (round 6:
+    // strategic sacrifice). A blocker that dies is worth it when the trade
+    // kills a bigger attacker, triggers a death payoff, or soaks a big hit
+    // with a cheap body. A burned-out character is a free blocker — it is
+    // already spent, cannot burn out further, and stays ritual fuel
+    // (burnout does NOT strand its abominations — only leaving play does).
+    // A healthy character with an activated ability is never thrown away
+    // for nothing; a disposable one may soak a big hit.
     var best = null;
     cands.forEach(function (u) {
       var d = Dd(u, st);
-      var survives = d.type === 'Character' ? true : (E.effFlesh(st, u) > apow);
-      var kills = d.type === 'Character' ? (E.effControl(st, u) >= E.effFlesh(st, a.uid)) : (E.effPower(st, u) >= E.effFlesh(st, a.uid));
-      var score = (kills ? 3 : 0) + (survives ? 2 : 0) + ((d.id === 9 || d.id === 35 || d.id === 19) ? 1 : 0);
+      var isChar = d.type === 'Character';
+      var bpow = isChar ? E.effControl(st, u) : E.effPower(st, u);
+      var bflesh = isChar ? st.inst[u].psan : E.effFlesh(st, u);
+      var kills = bpow >= aflesh;
+      var dies = apow >= bflesh; // abom destroyed / character burned out
+      var survives = !dies;
+      var score = 0;
+      if (kills) score += 3;
+      if (survives) score += 2;
+      if (dies && deathTriggerDef(d.id)) score += 2; // payoff on death
+      if (isChar && st.inst[u].psan <= 0) score += 2; // free burned-out body
+      if (!isChar && dies && !kills && apow >= 3 &&
+          E.playCost(st, pi, d.id) <= 2 && bpow <= 2) score += 2; // cheap chump soaks a big hit
+      if (isChar && dies && !kills && !E.activatedInfo(st, u) && apow >= 4) score += 2; // disposable character soaks a big hit
       if (!best || score > best.score) best = { u: u, score: score };
     });
-    if (best && (best.score >= 2 || (best.score >= 1 && apow >= 4))) {
+    // Lethal save: if the unblocked hit would kill the AI, block with
+    // anything — losing a creature beats losing the game.
+    var lethal = a.target && a.target.kind === 'player' && apow >= st.players[pi].sanity;
+    if (best && (best.score >= 2 || lethal)) {
       var r = E.declareBlocker(st, pi, best.u, a.uid);
       if (r.ok) mapping[a.uid] = best.u;
     }
@@ -282,8 +444,15 @@ AI.decide = function (st) {
   switch (pd.kind) {
     case 'temp':
       E.decide(st, pl.sanity > 8 ? 'pay' : 'return'); break;
-    case 'hr':
-      E.decide(st, pl.sanity > 10 ? 'pay' : 'sacrifice'); break;
+    case 'hr': {
+      // Sacrifice the attacker when its death pays (Intern / Exit Interview /
+      // Whistleblower): the death trigger fires AND the 3-sanity settlement
+      // is saved — strictly better than paying. Otherwise pay when the AI
+      // can afford it, sacrifice when it cannot (round 5 rule).
+      var atkDef = st.inst[pd.attackerUid] ? st.inst[pd.attackerUid].def : null;
+      E.decide(st, deathTriggerDef(atkDef) ? 'sacrifice' : (pl.sanity > 10 ? 'pay' : 'sacrifice'));
+      break;
+    }
     case 'wisp_discard': {
       var h = pl.hand.slice().sort(function (a, b) {
         return E.playCost(st, pi, st.inst[b].def) - E.playCost(st, pi, st.inst[a].def);

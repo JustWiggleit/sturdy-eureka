@@ -1624,6 +1624,10 @@ function aiStep() {
     if (played.length && S.winner == null) {
       var total = played.reduce(function (n, p) { return n + p.cost; }, 0);
       toast('AI played ' + played.map(function (p) { return p.name; }).join(', ') + ' (−' + total + '◈).');
+    } else if (played.passed && S.winner == null) {
+      // The AI did nothing in its Main phase — say so, or the turn reads as
+      // a silent skip (round 6: explicit pass).
+      toast('AI passes.');
     }
   }
   else if (S.phase === 'attack') {
