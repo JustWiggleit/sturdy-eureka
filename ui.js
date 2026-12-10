@@ -466,7 +466,7 @@ function friendlyAuthError(err) {
 }
 function submitAuth() {
   var FB = window.MYTHOS_FIREBASE;
-  if (!FB || !FB.isOnline()) { authErr('Not connected to the server. Check your connection and try again.'); return; }
+  if (!FB || !FB.isAuthReady()) { authErr('Not connected to the server. Check your connection and try again.'); return; }
   var email = el('auth-email').value.trim();
   if (!email) { authErr('Enter your email address.'); return; }
   el('auth-submit').disabled = true;

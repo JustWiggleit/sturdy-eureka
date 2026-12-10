@@ -457,6 +457,11 @@
     getUid: function () { return currentUid; },
     getSerial: function () { return currentSerial; },
     isOnline: function () { return !!(AUTH && currentUid); },
+    // Auth SDK loaded (signed in or not). submitAuth uses this, not
+    // isOnline: completing a sign-in link on a different device has no
+    // session yet by design, so isOnline() is false exactly when the
+    // player most needs to finish signing in.
+    isAuthReady: function () { return !!AUTH; },
     isAnonymous: function () { return currentIsAnon; },
     sendSignInLink: sendSignInLink,
     isSignInLink: isSignInLink,
