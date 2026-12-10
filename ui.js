@@ -18,6 +18,7 @@ var blockSel = null;          // blocker uid picked, awaiting attacker click
 var discardMode = false;
 var logOpen = false;
 var flipped = {};             // uid -> true: card is showing its back (persists across re-renders)
+var detailZone = 'hand';      // zone the detail modal was opened with (round 7, bug D1: Flip re-opens the modal, and the action buttons depend on the zone)
 
 /* v2 pre-game config */
 var REPORT_EMAIL = 'trollsquadproductions+technicalissues@gmail.com';
@@ -573,6 +574,12 @@ function renderBoard() {
   if (targeting) {
     legalTargetSet = {};
     E.legalTargets(S, me, targeting.spec).forEach(function (u) { legalTargetSet[u] = true; });
+  } else if (S.pending && S.pending.kind === 'sleep_pick' && S.pending.player === me) {
+    // The sleep prompt is a pending decision, not a targeting prompt, so
+    // the round-5 rings never covered it (round 7, bug D4). Ring every
+    // character (board + staging) — they are all legal sleep targets.
+    legalTargetSet = {};
+    E.legalTargets(S, me, 'any_char').forEach(function (u) { legalTargetSet[u] = true; });
   }
   var h = '';
   h += '<div id="phase-banner">' + phaseBanner() + '</div>';
@@ -611,6 +618,11 @@ function renderTopbar() {
   if (!ti) return;
   var active = S.active, me = meIndex();
   ti.innerHTML = 'Turn ' + S.turn + ' · ' + esc(S.players[active].name) + (active === me ? ' (YOU)' : '') + ' · <b>' + phaseLabel() + '</b>';
+  // Round 7, bug D3: grey Next out during the AI's turn (except its Defend
+  // phase, where the human defends and Next is the way out). The guard in
+  // onNextPhase is the real protection; this is the visible cue.
+  var nb = el('btn-next');
+  if (nb) nb.disabled = (mode === 'ai' && S.active === aiIdx && S.phase !== 'defend');
 }
 
 function phaseBanner() {
@@ -686,7 +698,13 @@ function stagingHTML(pi, isFoe) {
     if (u) {
       cells += '<div class="staging-slot filled">' +
         (isFoe
-          ? '<img class="mini facedown staging-back" src="' + DATA.cardBack + '" alt="card back">'
+          // The foe's staging card is a face-down back — no name, no face —
+          // but it still carries its uid and zone, so it can be tapped as a
+          // target (round 7, bug D4: a foe staging character is a legal
+          // sleep/heal target and must be clickable). bindBoard already
+          // binds every [data-uid] element. The uid alone reveals nothing:
+          // no name or card face is in the DOM for this element.
+          ? '<img class="mini facedown staging-back' + (legalTargetSet && legalTargetSet[u] ? ' targetable' : '') + '" data-uid="' + u + '" data-zone="staging" src="' + DATA.cardBack + '" alt="card back">'
           : stagingCardHTML(u)) + '</div>';
     } else {
       cells += '<div class="staging-slot"></div>';
@@ -763,9 +781,22 @@ function flipWrap(uid, zone, frontHTML, extraCls, actionHTML) {
   // banner's "(click a highlighted card)" is literally true (round 5,
   // bug 4). The detail modal is excluded — its card is not a live target.
   var tgt = (legalTargetSet && legalTargetSet[uid] && zone !== 'detail') ? ' targetable' : '';
+  // Burned-out marker token (round 7): a small coin with a spent sigil on
+  // every burned-out character on the field — the token is what tells the
+  // player WHY the card cannot attack or block (bug D2). A child of the
+  // front face, so it flips away with the face; top-right, opposite the
+  // BURNED OUT flag (top-left), so it never covers stats or art text.
+  // Burned-out is a field state: only board instances can be burned out
+  // (damageChar only ever touches board chars), so staging/hand cards
+  // never get one. The instance zone is the test, not the render zone —
+  // the detail modal renders a board card with zone 'detail' and still
+  // gets the token.
+  var inst0 = S ? S.inst[uid] : null;
+  var burnedToken = (inst0 && inst0.zone === 'board' && Dd(uid).type === 'Character' && inst0.psan <= 0)
+    ? '<span class="burned-token" title="Burned out — cannot attack or block">∅</span>' : '';
   return '<div class="card3d ' + extraCls + (flipped[uid] ? ' flipped' : '') + tgt + '" data-uid="' + uid + '" data-zone="' + zone + '">' +
     '<div class="card3d-inner">' +
-      '<div class="card3d-face card3d-front">' + frontHTML + '</div>' +
+      '<div class="card3d-face card3d-front">' + frontHTML + burnedToken + '</div>' +
       backHTML +
     '</div>' +
     (actionHTML || '') +
@@ -777,7 +808,11 @@ function toggleFlip(uid) {
   // present/absent (we only render it when flipped or in detail view).
   if (el('detail').style.display !== 'none') {
     var modalCard = el('detail-body').querySelector('.card3d[data-uid="' + uid + '"]');
-    if (modalCard) openDetail(uid, modalCard.getAttribute('data-zone'));
+    // Re-open in the SAME zone the modal was opened from. The card element's
+    // data-zone is 'detail', not its real zone — passing it through made
+    // openDetail fail both the hand and board button branches, so Flip
+    // silently ate the action button (round 7, bug D1).
+    if (modalCard) openDetail(uid, detailZone);
   }
   // Update board instances in place for immediate feedback.
   document.querySelectorAll('#board .card3d[data-uid="' + uid + '"]').forEach(function (card) {
@@ -1087,6 +1122,28 @@ function quickPlay(uid) {
 function meIndex() { return mode === 'ai' ? 0 : S.active; }
 function defenderIndex() { return mode === 'ai' ? 0 : 1 - S.active; }
 
+/* Going feral snaps the leash and the creature immediately deals its Power
+ * to its owner's sanity (round 7, bug D6: two matches ended on the spot
+ * with no warning — a P10 Glass Cliff at 1 sanity). When the snap hit
+ * would kill the owner, warn in the detail modal and require a second tap,
+ * in the same pattern as the ritual lethal-cost warning. Non-lethal feral
+ * commits straight away, as before. */
+function confirmFeral(uid) {
+  var me = meIndex();
+  var dmg = E.feralDamage(S, uid);
+  var san = S.players[me].sanity;
+  if (san - dmg > 0) { E.upkeepAction(S, S.active, uid, false, false); afterAction(); return; }
+  openDetail(uid, 'board');
+  el('detail-body').innerHTML = '<h3>⚠ This will kill you</h3><p>Going feral will deal <b>' + dmg + '</b> damage to your sanity (the leash snaps — ' + esc(cname(uid)) + ' hits you for its Power' + (S.inst[uid].def === 36 ? ', doubled — Shadow IT was never approved' : '') + '). You are at ' + san + ' sanity, so the match ends now.</p><div class="dbtns"><button data-f="go">Do it anyway</button><button data-f="x">Cancel</button></div>';
+  el('detail-body').querySelectorAll('[data-f]').forEach(function (bb) {
+    bb.onclick = function () {
+      if (bb.getAttribute('data-f') === 'x') { closeDetail(); return; }
+      E.upkeepAction(S, S.active, uid, false, false);
+      afterAction();
+    };
+  });
+}
+
 function upkeepHTML(pi) {
   var list = E.upkeepList(S, pi);
   if (!list.length) return '<div class="upkeep">No upkeeps due. <button id="btn-next2">Next →</button></div>';
@@ -1145,6 +1202,7 @@ function bindBoard() {
       ev.stopPropagation();
       var u = b.getAttribute('data-uid'), act = b.getAttribute('data-act');
       if (act === 'staple') E.upkeepAction(S, S.active, u, true, true);
+      else if (act === 'skip') { confirmFeral(u); return; } // warns first when lethal (round 7, bug D6); it calls afterAction itself
       else E.upkeepAction(S, S.active, u, act === 'pay', false);
       afterAction();
     };
@@ -1178,6 +1236,20 @@ function onCardClick(uid, zone) {
   if (suppressNextClick) { suppressNextClick = false; return; } // long-press release: swallow
   if (S.winner != null) return;
   var me = meIndex();
+  // The sleep prompt is a pending decision, but its targets live on the
+  // board — a board tap is how you pick one (round 7, bug D4). A tap on a
+  // legal character fires the decision; a tap anywhere else says so and
+  // keeps the prompt alive. Every other pending modal swallows board taps.
+  if (S.pending && S.pending.kind === 'sleep_pick' && S.pending.player === me) {
+    var sit = S.inst[uid];
+    var isChar = sit && Dd(uid).type === 'Character' && (sit.zone === 'board' || sit.zone === 'staging');
+    if (isChar && E.legalTargets(S, me, 'any_char').indexOf(uid) >= 0) {
+      E.decide(S, { uid: uid });
+      return afterAction();
+    }
+    toast('That is not a legal target — pick a highlighted character, or None.');
+    return;
+  }
   // pending decision modals handle their own clicks
   if (S.pending && S.pending.player === me) return; // modal is up
   if (targeting) {
@@ -1236,7 +1308,9 @@ function onCardClick(uid, zone) {
     // 1. click one of the defender's creatures to select it as the blocker
     if (it2.controller === di && E.canBlock(S, uid)) {
       blockSel = uid;
-      toast(cname(uid) + ' selected as blocker — now click an attacker.');
+      // No toast here: the midbar already renders "Blocker: X selected —
+      // now click an attacker." A second copy as a bottom pill duplicated
+      // the message and covered the play area (round 7). One source of truth.
       refresh(); return;
     }
     // 2. click an attacker (battlefield card OR the Attackers-list line —
@@ -1255,6 +1329,11 @@ function onCardClick(uid, zone) {
       return afterAction();
     }
   }
+  // A foe's face-down staging card has no detail view: its identity is
+  // hidden. Tapping it outside a targeting/sleep prompt does nothing
+  // (round 7, bug D4: the back is clickable so it can be picked as a
+  // target, but it must never reveal its face).
+  if (zone === 'staging' && S.inst[uid].controller !== me) return;
   openDetail(uid, zone);
 }
 
@@ -1284,9 +1363,12 @@ function markDetailNarrow() {
 }
 function openDetail(uid, zone) {
   var d = Dd(uid), it = S.inst[uid], me = meIndex();
+  detailZone = zone; // remember the zone: Flip re-opens the modal, and the
+  // action buttons below depend on it (round 7, bug D1)
   markDetailNarrow();
   var h = flipWrap(uid, 'detail',
-    '<img class="zoomable" src="' + imgFor(uid) + '" alt="' + esc(d.name) + '">', 'dcard');
+    '<img class="zoomable" src="' + imgFor(uid) + '" alt="' + esc(d.name) + '">',
+    'dcard' + (d.type === 'Character' && it.zone === 'board' && it.psan <= 0 ? ' burned' : ''));
   h += '<div class="dinfo"><h3>' + esc(d.name) + '</h3>';
   if (d.title) h += '<div class="dtitle">' + esc(d.title) + '</div>';
   // Same red treatment as the board caption for a damaged card.
@@ -1296,6 +1378,8 @@ function openDetail(uid, zone) {
   h += '<p class="drules">' + esc(d.rules || '—') + '</p>';
   if (d.type === 'Character' && it.zone === 'board' && it.asleepUntil >= S.turn)
     h += '<p class="dnote">💤 ASLEEP — cannot attack, block, or use abilities until it wakes. It still provides Control for leashes.</p>';
+  if (d.type === 'Character' && it.zone === 'board' && it.psan <= 0)
+    h += '<p class="dnote">∅ BURNED OUT — cannot attack, block, or use abilities, and cannot take new leashes. It can still be sacrificed as ritual fuel.</p>';
   if (it.zone === 'staging')
     h += '<p class="dnote">⏳ STAGING — summoning sickness: cannot attack or block. Advances to the battlefield at the start of your next turn.</p>';
   if (d.flavor) h += '<p class="dflavor">' + esc(d.flavor) + '</p>';
@@ -1474,7 +1558,14 @@ function renderPending() {
       S.players[1 - me].hand.map(function (u) { return '<img class="mini" src="' + imgFor(u) + '" title="' + esc(cname(u)) + '">'; }).join('') +
       '</div><div class="dbtns"><button data-p="ok">Noted</button></div>';
   } else if (pd.kind === 'sleep_pick') {
-    var chars = S.players[0].chars.concat(S.players[1].chars);
+    // Board characters (both sides) and your own staging characters are
+    // listed by name. A foe character waiting in staging is NOT named here
+    // — its card back hides its identity — but it can still be picked by
+    // tapping its card on the board (round 7, bug D4).
+    var legal = E.legalTargets(S, me, 'any_char');
+    var chars = S.players[0].chars.concat(S.players[1].chars)
+      .concat(S.players[me].staging.filter(function (u) { return Dd(u).type === 'Character'; }))
+      .filter(function (u) { return legal.indexOf(u) >= 0; });
     h += '<h3>Choose a character to fall asleep:</h3><div class="dbtns">' +
       chars.map(function (u) { return '<button data-p="s" data-u="' + u + '">' + esc(cname(u)) + '</button>'; }).join('') +
       '<button data-p="sskip">None</button></div>';
@@ -1495,6 +1586,13 @@ function renderPending() {
 
 /* ---------------- flow ---------------- */
 function onNextPhase() {
+  // Round 7, bug D3: a Next click during the AI's turn must never advance
+  // the phase machine — one queued click skipped the player's whole Defend
+  // interaction (13 unblocked damage). The only exception is the AI's
+  // Defend phase, where the human IS the defender and Next is the
+  // legitimate way out of it. (nextPhase itself stays unguarded: aiStep
+  // calls it directly for the AI's own advancement.)
+  if (mode === 'ai' && S.active === aiIdx && S.phase !== 'defend') return;
   var r = E.nextPhase(S);
   if (!r.ok) { popUp(esc(r.error), S.phase || null); return; }
   if (r.tally) toast(r.tally); // stage-end tally: no silent stat changes
@@ -1601,6 +1699,11 @@ function animateDraw(d, done) {
   } catch (e) { done(); }
 }
 
+// At most one AI step pending at a time (round 7, bug D3): refresh() calls
+// maybeAI on every render, and each call scheduled its own aiStep timer,
+// so several AI steps could be queued and the phase machine could run
+// ahead past the human's Defend window.
+var aiTimer = null;
 function maybeAI() {
   if (!S || S.winner || mode !== 'ai') return;
   if (S.pending) {
@@ -1608,7 +1711,8 @@ function maybeAI() {
     return;
   }
   if (S.active !== aiIdx) return;
-  setTimeout(aiStep, 500);
+  if (aiTimer != null) return;
+  aiTimer = setTimeout(function () { aiTimer = null; aiStep(); }, 500);
 }
 
 function aiStep() {

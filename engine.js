@@ -397,6 +397,15 @@ function sacrificeChar(st, uid, why) {
   mine.forEach(function (a) { reassignOrphanAbom(st, a, p); });
 }
 
+// Snap-hit damage when a creature goes feral: its current power (Shadow IT
+// doubles it). Single source of truth — goFeral and the UI's feral warning
+// share it (round 7, bug D6).
+function feralDamage(st, uid) {
+  var pow = effPower(st, uid);
+  if (st.inst[uid].def === 36) pow *= 2; // Shadow IT was never approved
+  return pow;
+}
+
 function goFeral(st, uid, why) {
   var it = st.inst[uid];
   if (it.feral || it.zone !== 'board') return;
@@ -404,8 +413,7 @@ function goFeral(st, uid, why) {
   // +1 Power on the board, so the feral hit must use the power it showed.
   // (Round 5, M7: a Griselda-leashed Meeting Elemental showed P3 but hit
   // for 2, because the leash was nulled before effPower ran.)
-  var pow = effPower(st, uid);
-  if (it.def === 36) pow *= 2; // Shadow IT was never approved
+  var pow = feralDamage(st, uid);
   it.feral = true; it.leashedTo = null;
   log(st, cname(st, uid) + ' goes FERAL' + (why ? ' (' + why + ')' : '') + ' — leash snaps!');
   damagePlayer(st, it.controller, pow, cname(st, uid));
@@ -673,6 +681,7 @@ function canAttack(st, uid) {
   var it = st.inst[uid];
   if (it.zone !== 'board' || it.feral) return false;
   if (it.controller !== st.active || st.phase !== 'attack') return false;
+  if (D(it.def).type === 'Character' && it.psan <= 0) return false; // burned out: cannot attack (round 7, bug D2)
   if (effPower(st, uid) <= 0) return false;
   if (it.dmg >= effFlesh(st, uid)) return false; // lethal damage already on it: 0 toughness cannot attack
   if (it.justEntered && it.def !== 18) return false; // summoning sickness (not Overtime Wraith)
@@ -686,6 +695,7 @@ function canBlock(st, uid) {
   if (it.zone !== 'board' || it.feral) return false;
   if (it.asleepUntil >= st.turn) return false;
   var d = D(it.def);
+  if (d.type === 'Character' && it.psan <= 0) return false; // burned out: cannot block (round 7, bug D2)
   if (d.type !== 'Abomination' && d.type !== 'Character') return false;
   // already blocking?
   for (var k in st.blockers) if (st.blockers[k] === uid) return false;
@@ -798,7 +808,14 @@ function legalTargets(st, pi, spec) {
   // spec: 'enemy_char' | 'any_char' | 'own_char' | 'enemy_abom' | 'any_abom' | 'own_discard' | 'location' | 'enemy_char_le2'
   var out = [];
   function pushChar(q, filter) {
-    st.players[q].chars.forEach(function (u) {
+    // Characters are targetable on the board AND while waiting in staging
+    // (round 7, bug D4: a staging character can be put to sleep, healed,
+    // buffed, or downsized — all of those act on the instance). Abominations
+    // stay board-only: steal/swap effects assume board arrays.
+    var chars = st.players[q].chars.concat(st.players[q].staging.filter(function (u) {
+      return D(st.inst[u].def).type === 'Character';
+    }));
+    chars.forEach(function (u) {
       if (untargetable(st, q) && q !== pi) return;
       if (filter && !filter(u)) return;
       out.push(u);
@@ -908,12 +925,15 @@ function moveToBoard(st, it, zone) {
 }
 
 /* Staging: a newly summoned creature waits here, summoning-sick, until the
- * start of its owner's next turn. It cannot attack, block, pay upkeep, or
- * be targeted while staging (every board check keys on zone === 'board'),
- * and it does not count for board effects (Synergy Hound, hasAbom, ...).
- * It DOES hold its leash from the moment it is summoned — freeControl
- * counts staging abominations, so a character cannot be over-leashed
- * while its creatures wait. */
+ * start of its owner's next turn. It cannot attack, block, or pay upkeep
+ * while staging (every board check keys on zone === 'board'), and it does
+ * not count for board effects (Synergy Hound, hasAbom, ...). Characters
+ * in staging CAN be targeted (round 7, bug D4 — sleep/heal/buff/destroy
+ * act on the instance); abominations cannot (steal/swap assume board
+ * arrays), so legalTargets only offers staging characters. It DOES hold
+ * its leash from the moment it is summoned — freeControl counts staging
+ * abominations, so a character cannot be over-leashed while its creatures
+ * wait. */
 function moveToStaging(st, it) {
   it.zone = 'staging'; it.justEntered = true;
   st.players[it.controller].staging.push(it.uid);
@@ -1424,6 +1444,7 @@ MYTHOS.restore = function (snap) { return snap; };
 /* Public API used by AI / UI / tests */
 MYTHOS.playCard = playCard;
 MYTHOS.effPower = effPower;
+MYTHOS.feralDamage = feralDamage;
 MYTHOS.effFlesh = effFlesh;
 MYTHOS.effControl = effControl;
 MYTHOS.effUpkeep = effUpkeep;
