@@ -13,6 +13,7 @@ var aiIdx = 1;                // in ai mode, the AI's seat
 var deckChoice = ['cult', 'board'];
 var selHand = null;           // selected hand card uid
 var targeting = null;         // {kind, uid, spec, extra}
+var legalTargetSet = null;   // uids highlighted while targeting is live (round 5, bug 4)
 var blockSel = null;          // blocker uid picked, awaiting attacker click
 var discardMode = false;
 var logOpen = false;
@@ -232,6 +233,15 @@ function boot() {
   // Deck pick
   wireDeckPick(el('deck-pick-a'), 'cult');
   wireDeckPick(el('deck-pick-b'), 'board');
+  // Turn header (round 5, bug 7): the topbar is a static element now, so
+  // its buttons are bound ONCE here, not re-bound on every render.
+  // Menu/Restart skip the native confirm(): confirm() auto-dismisses as
+  // "no" in automated browsers, which made the in-game Menu look dead
+  // (round 5, bug 2); the end-screen Menu already skips it (round 3).
+  el('btn-log').onclick = function () { logOpen = !logOpen; el('log').style.display = logOpen ? 'block' : 'none'; };
+  el('btn-restart').onclick = function () { location.reload(); };
+  el('btn-menu').onclick = function () { quitToMenu(true); };
+  el('btn-next').onclick = onNextPhase;
   // Settings toggles
   el('setting-sound').onchange = function () { saveSettings(); };
   el('setting-motion').onchange = function () { saveSettings(); applySettings(); };
@@ -471,6 +481,8 @@ function bindBadgeSignout(root) {
 }
 
 function renderSetup() {
+  // The static topbar belongs to a live match, not the setup screen.
+  var tb = el('topbar'); if (tb) tb.style.display = 'none';
   var p = setupPlayer();
   var html = '<div class="setup-box"><h2>' + esc(S.players[p].name) + ' — opening hand</h2>';
   if (mode === 'hotseat' && p === 1) html += '<p class="pass-note">Pass the device to ' + esc(S.players[p].name) + '.</p>';
@@ -521,7 +533,23 @@ function refresh() {
   renderLog();
   renderPending();
   maybePhasePopup();
-  if (sy) window.scrollTo(0, sy);
+  if (sy) {
+    // Restore relative to the document BOTTOM when the user was near it
+    // (the hand lives at the bottom — the usual play position). After
+    // Resolve, destroyed creatures leave the board and the page gets
+    // shorter, so an absolute restore clamps to the new (shorter) max
+    // and the view jumps 500–1000px (round 5, bug 6). Near the top or
+    // middle, restore absolutely as before.
+    var vh = window.innerHeight || 0;
+    var docH = (document.documentElement && document.documentElement.scrollHeight) || (document.body && document.body.scrollHeight) || 0;
+    var distBottom = docH - (sy + vh);
+    if (distBottom >= 0 && distBottom <= vh) {
+      var newDocH = (document.documentElement && document.documentElement.scrollHeight) || (document.body && document.body.scrollHeight) || 0;
+      window.scrollTo(0, Math.max(0, newDocH - vh - distBottom));
+    } else {
+      window.scrollTo(0, sy);
+    }
+  }
   // Draw animations run AFTER the phase popup is up, so pumpDrawQueue sees it
   // and waits for dismissal instead of playing underneath it.
   announceDraws();
@@ -539,14 +567,14 @@ function renderBoard() {
   // not the active player's. In vs-AI the human is always player 0, so
   // their zone is always "YOUR FIELD" even on the AI's turn.
   var me = meIndex(), foe = 1 - me;
-  var active = S.active;
+  // Legal targets for the active targeting prompt, computed once per
+  // render so flipWrap can mark them with a gold ring (round 5, bug 4).
+  legalTargetSet = null;
+  if (targeting) {
+    legalTargetSet = {};
+    E.legalTargets(S, me, targeting.spec).forEach(function (u) { legalTargetSet[u] = true; });
+  }
   var h = '';
-  h += '<div id="topbar"><span class="game-title">MYTHOS</span>' +
-    '<span id="member-chip" class="member-chip"></span>' +
-    '<span class="turn-info">Turn ' + S.turn + ' · ' + esc(S.players[active].name) + (active === me ? ' (YOU)' : '') + ' · <b>' + phaseLabel() + '</b></span>' +
-    '<span class="topbtns"><button id="btn-log">Log</button><button id="btn-restart">Restart</button>' +
-    '<button id="btn-menu">Menu</button>' +
-    '<button id="btn-next">Next phase →</button></span></div>';
   h += '<div id="phase-banner">' + phaseBanner() + '</div>';
   // Foe zone: header, face-down hand, slim staging row (backs only).
   h += '<div class="pzone foe">' + zoneHeadHTML(foe, true) + foeHandHTML(foe) + stagingHTML(foe, true) + '</div>';
@@ -562,13 +590,27 @@ function renderBoard() {
   h += '<div class="pzone me">' + zoneHeadHTML(me, false) + stagingHTML(me, false) + handHUDHTML(me) + palmHTML(me) +
     (S.phase === 'upkeep' && S.active === me ? upkeepHTML(me) : '') + '</div>';
   el('board').innerHTML = h;
-  el('btn-log').onclick = function () { logOpen = !logOpen; el('log').style.display = logOpen ? 'block' : 'none'; };
-  el('btn-restart').onclick = function () { if (confirm('Restart the match?')) location.reload(); };
-  el('btn-menu').onclick = function () { quitToMenu(); };
-  el('btn-next').onclick = onNextPhase;
+  renderTopbar();
   bindBoard();
   bindCardZoom();
   refreshMemberBadge();
+}
+
+/* The turn header is a STATIC element now (round 5, bug 7). It used to be
+   rebuilt inside #board on every refresh, so the sticky header was
+   destroyed and re-created 500ms apart during AI turns and the header the
+   user saw lagged one phase behind the game. Now the element persists and
+   only its turn-info text is updated in place, from the same live state.
+   (No stale-data path was found: renderBoard always read live S. The lag
+   was the sticky element being destroyed/re-created on every refresh.) */
+function renderTopbar() {
+  var tb = el('topbar');
+  if (!tb) return;
+  tb.style.display = '';
+  var ti = tb.querySelector('.turn-info');
+  if (!ti) return;
+  var active = S.active, me = meIndex();
+  ti.innerHTML = 'Turn ' + S.turn + ' · ' + esc(S.players[active].name) + (active === me ? ' (YOU)' : '') + ' · <b>' + phaseLabel() + '</b>';
 }
 
 function phaseBanner() {
@@ -717,7 +759,11 @@ function flipWrap(uid, zone, frontHTML, extraCls, actionHTML) {
   var backHTML = showBack
     ? '<div class="card3d-face card3d-back"><img src="' + DATA.cardBack + '" alt="card back"></div>'
     : '';
-  return '<div class="card3d ' + extraCls + (flipped[uid] ? ' flipped' : '') + '" data-uid="' + uid + '" data-zone="' + zone + '">' +
+  // While a targeting prompt is live, legal targets get a gold ring so the
+  // banner's "(click a highlighted card)" is literally true (round 5,
+  // bug 4). The detail modal is excluded — its card is not a live target.
+  var tgt = (legalTargetSet && legalTargetSet[uid] && zone !== 'detail') ? ' targetable' : '';
+  return '<div class="card3d ' + extraCls + (flipped[uid] ? ' flipped' : '') + tgt + '" data-uid="' + uid + '" data-zone="' + zone + '">' +
     '<div class="card3d-inner">' +
       '<div class="card3d-face card3d-front">' + frontHTML + '</div>' +
       backHTML +
@@ -1068,6 +1114,10 @@ function midBarHTML() {
     }).join(' · ') + '</div>';
   }
   if (targeting) h += '<div class="target-banner">Choose a target for <b>' + esc(targeting.label) + '</b> (click a highlighted card) <button id="btn-cancel-target">Cancel</button></div>';
+  // A selected blocker is shown in-flow (round 5, bug 8): the toast alone
+  // is transient, and a center-screen popup must never be the only place
+  // the selection state lives.
+  if (blockSel) h += '<div class="target-banner">Blocker: <b>' + esc(cname(blockSel)) + '</b> selected — now click an attacker.</div>';
   // Discard prompt is an End-phase visual only — gate it, so it can never
   // survive a phase change into a later turn the way a stale banner could.
   if (discardMode && S.phase === 'end') h += '<div class="target-banner">Discard down to 7 — click cards in your hand.</div>';
@@ -1134,7 +1184,13 @@ function onCardClick(uid, zone) {
     var spec = targeting.spec;
     var ok = E.legalTargets(S, me, spec).indexOf(uid) >= 0;
     if (ok) return fireTargeted(uid);
-    targeting = null; refresh(); return;
+    // Invalid target (round 5, bug 4): the old code silently cancelled
+    // targeting, so the card stayed in hand with no explanation. Say so
+    // and KEEP the prompt alive — the player can pick a valid target or
+    // Cancel. No refresh: the board (and its target highlights) already
+    // shows the prompt.
+    toast('That is not a legal target for ' + targeting.label + ' — pick a highlighted card, or Cancel.');
+    return;
   }
   if (discardMode && zone === 'hand' && S.inst[uid].owner === me) {
     E.discard(S, me, uid);
@@ -1346,6 +1402,11 @@ function ritualModal(uid) {
   h += '</div><div class="dbtns"><button data-f="x">Cancel</button></div>';
   el('detail-body').innerHTML = h;
   el('detail').style.display = 'flex';
+  function doRitual(extra) {
+    var r = E.performRitual(S, me, uid, extra);
+    if (!r.ok) popUp(esc(r.error), 'rituals');
+    closeDetail(); afterAction();
+  }
   el('detail-body').querySelectorAll('[data-f]').forEach(function (b) {
     b.onclick = function () {
       var i = b.getAttribute('data-f');
@@ -1363,9 +1424,21 @@ function ritualModal(uid) {
         var cs = S.players[me].chars.filter(function (x) { return E.freeControl(S, x) >= lc; });
         if (cs[0]) extra.leashTo = cs[0];
       }
-      var r = E.performRitual(S, me, uid, extra);
-      if (!r.ok) popUp(esc(r.error), 'rituals');
-      closeDetail(); afterAction();
+      // Lethal cost (round 5, bug 3): paying the cost kills you BEFORE
+      // the ritual resolves (payCost -> checkWin runs first in
+      // performRitual), so the ritual would be eaten silently. Warn and
+      // require an explicit second tap — never commit silently.
+      if (S.players[me].sanity - info.cost <= 0) {
+        el('detail-body').innerHTML = '<h3>⚠ This will kill you</h3><p>Paying ' + info.cost + '◈ leaves you at 0 sanity — the match ends <b>before</b> the ritual resolves, so it gives no credit.</p><div class="dbtns"><button data-f="go">Do it anyway</button><button data-f="x">Cancel</button></div>';
+        el('detail-body').querySelectorAll('[data-f]').forEach(function (bb) {
+          bb.onclick = function () {
+            if (bb.getAttribute('data-f') === 'x') { closeDetail(); return; }
+            doRitual(extra);
+          };
+        });
+        return;
+      }
+      doRitual(extra);
     };
   });
 }
@@ -1564,15 +1637,15 @@ function aiStep() {
     }
   }
   else if (S.phase === 'defend') {
-    // AI is the attacker here; the human defends via the UI. Show the
-    // prompt once, then STOP: no refresh, so the board isn't re-rendered
-    // every 500ms while the human thinks (that re-render storm ate taps
-    // and kept the game visually churning during Defend). The AI loop
-    // restarts when the human advances the phase (refresh -> maybeAI).
-    if (S.attackers.length && !S._defendPopupShown) {
-      S._defendPopupShown = true;
-      popUp('The enemy attacks! <b>Assign your blockers</b>, then continue to Resolve.', 'defend');
-    }
+    // AI is the attacker here; the human defends via the UI. Do NOT pop a
+    // center-screen modal (round 5, bug 8): it sat over the battlefield
+    // while the human was choosing blockers, and the phase banner already
+    // says "click one of your creatures, then the attacker it blocks" with
+    // the Attackers list in the midbar. Just STOP: no refresh, so the board
+    // isn't re-rendered every 500ms while the human thinks (that
+    // re-render storm ate taps and kept the game visually churning during
+    // Defend). The AI loop restarts when the human advances the phase
+    // (refresh -> maybeAI).
     return;
   }
   else if (S.phase === 'resolve') {
@@ -1595,8 +1668,6 @@ function aiStep() {
     AI.assignBlockers(S, aiIdx);
     refresh();
   }
-  // reset the flag when leaving defend phase
-  if (S.phase !== 'defend') S._defendPopupShown = false;
 }
 
 /* resolve button appears in midbar during the resolve phase */
@@ -1609,7 +1680,9 @@ function renderLog() {
 function renderGameOver() {
   // Belt and braces: the end screen owns the viewport — nothing transient
   // (popup, toast, pending box) may sit on top of it, even if this is
-  // reached by a path that skipped refresh()'s clear.
+  // reached by a path that skipped refresh()'s clear. The static topbar
+  // is hidden too: the end screen replaces the board, header included.
+  var tb = el('topbar'); if (tb) tb.style.display = 'none';
   closePopup();
   hideToast();
   el('pending').style.display = 'none';
@@ -1725,6 +1798,13 @@ function maybePhasePopup() {
   lastPhaseKey = key;
   // Phase changed: no stale modal/backdrop may survive into the new phase.
   forceClearOverlays();
+  // During AI turns the intro popup is center-screen over the battlefield
+  // while the human waits — or, on Defend, while the human is still
+  // choosing blockers (round 5, bug 8). The phase banner already narrates
+  // the phase in-flow, so skip the popup on AI turns. The first-time
+  // intro is NOT consumed: it still shows the first time the phase
+  // occurs on the human's turn.
+  if (isAITurn()) return;
   if (seenPhasePopups[S.phase] || !PHASE_INTRO[S.phase]) return;
   seenPhasePopups[S.phase] = true;
   // During AI turns the pop-up auto-dismisses (see popUp); on the human's

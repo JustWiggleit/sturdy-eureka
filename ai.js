@@ -29,7 +29,15 @@ function sanityBuffer(st, pi) {
   });
   return buf;
 }
-function afford(st, pi, cost) { return st.players[pi].sanity > cost + sanityBuffer(st, pi); }
+function afford(st, pi, cost) {
+  // Desperation: at low sanity the +3 caution buffer prices the AI out of
+  // EVERYTHING and it freezes for turns while holding playable cards
+  // (round 5, M8: 12 turns at 5 sanity, 7 cards in hand, no action).
+  // At sanity <= 6 any card that does not kill the AI is affordable —
+  // playing something beats playing nothing.
+  if (st.players[pi].sanity <= 6) return st.players[pi].sanity > cost;
+  return st.players[pi].sanity > cost + sanityBuffer(st, pi);
+}
 
 AI.mulliganDecision = function (st, pi) {
   // mulligan if no character in opening hand
@@ -44,7 +52,13 @@ AI.upkeep = function (st, pi) {
   list.forEach(function (u, i) {
     var uck = E.effUpkeep(st, u);
     var useStaple = hasStaple && i === 0 && uck > 0;
-    var pay = uck === 0 || (st.players[pi].sanity - uck > 4);
+    // Pay any upkeep the AI survives: going feral costs the creature's
+    // power TWICE (the snap hit + the attack-phase feral hit), strictly
+    // worse than paying any survivable upkeep. The > 0 guard means the AI
+    // never pays itself to death (round 5: the M3 5→-5 death was feral
+    // double-hits, not upkeep payment — this rule could not pay to death
+    // before either, and still cannot).
+    var pay = uck === 0 || (st.players[pi].sanity - uck > 0);
     E.upkeepAction(st, pi, u, pay, useStaple);
     if (st.pending && st.pending.player === pi) AI.decide(st);
   });
@@ -93,6 +107,9 @@ AI.main = function (st, pi) {
       if (d.type !== 'Ritual') continue;
       var info = E.ritualInfo(st, pi, hand[i]);
       if (!info.ok) continue;
+      // Never pay a lethal ritual cost: payCost kills the AI BEFORE the
+      // ritual resolves, so the ritual can never complete or win the game.
+      if (info.cost >= st.players[pi].sanity) continue;
       var opts = { sac: info.fuel[0] };
       if (info.need) {
         var tg = E.legalTargets(st, pi, info.targetSpec);

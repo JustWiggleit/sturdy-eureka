@@ -109,6 +109,9 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
    boardCardHTML: the class is phase-gated, so it can never linger past
    Defend the way a stale highlight could). Gold = "this one is picked". */
 .bcard.blocksel img { outline: 3px solid var(--gold); }
+/* Legal-target highlight while a targeting prompt is live (round 5, bug 4):
+   the midbar banner says "(click a highlighted card)" — this is the highlight. */
+.card3d.targetable { outline: 2px solid var(--gold); outline-offset: 2px; box-shadow: 0 0 14px rgba(255, 205, 100, .65); }
 .flag {
   position: absolute; top: 4px; left: 4px; background: var(--blood); color: #fff;
   font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: bold;
@@ -475,7 +478,7 @@ body.dragging .pzone.me .staging-slot.drop-over {
 /* deck pile visual (face-down stack + count) */
 .deckpile { display: inline-flex; align-items: center; gap: 6px; }
 .dpile-img {
-  width: 38px; border-radius: 5px; border: 1px solid #555; display: block;
+  width: 38px; aspect-ratio: 5 / 7; border-radius: 5px; border: 1px solid #555; display: block;
   box-shadow: 2px 2px 0 #1c1c24, 4px 4px 0 #14141a;
 }
 .dpile-count { color: var(--dim); font-size: 13px; }

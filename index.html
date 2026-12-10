@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MYTHOS: Hostile Takeover — Play the Beta">
 <meta name="twitter:description" content="A horror card battler where middle management is literal. Play free in your browser.">
-<link rel="stylesheet" href="style.css?v=round6">
+<link rel="stylesheet" href="style.css?v=round7">
 <script>
 /* Early error trap: runs before game scripts. Any load failure surfaces the
    loader's Report button instead of a dead page. */
@@ -177,6 +177,11 @@ window.addEventListener('unhandledrejection', function (e) {
 </div>
 
 <div id="game-screen" style="display:none">
+  <!-- Static turn header (round 5, bug 7): the topbar used to be rebuilt
+       inside #board on every refresh, so the sticky header was destroyed
+       and re-created on every phase change and lagged one phase behind.
+       It lives here now and only its turn-info text is updated in place. -->
+  <div id="topbar"><span class="game-title">MYTHOS</span><span id="member-chip" class="member-chip"></span><span class="turn-info"></span><span class="topbtns"><button id="btn-log">Log</button><button id="btn-restart">Restart</button><button id="btn-menu">Menu</button><button id="btn-next">Next phase →</button></span></div>
   <div id="board"></div>
   <div id="midbar"></div>
   <div id="pending" style="display:none"></div>
@@ -239,17 +244,17 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
-<script src="data.js?v=round6"></script>
-<script src="engine.js?v=round6"></script>
-<script src="ai.js?v=round6"></script>
-<script src="net.js?v=round6"></script>
-<script src="ui.js?v=round6"></script>
+<script src="data.js?v=round7"></script>
+<script src="engine.js?v=round7"></script>
+<script src="ai.js?v=round7"></script>
+<script src="net.js?v=round7"></script>
+<script src="ui.js?v=round7"></script>
 <!-- Firebase (identity, collections, stats). Fails soft to offline mode. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=round6"></script>
-<script src="firebase.js?v=round6"></script>
+<script src="firebase-config.js?v=round7"></script>
+<script src="firebase.js?v=round7"></script>
 <script>
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE_CONFIG) {
     window.MYTHOS_FIREBASE.init(window.MYTHOS_FIREBASE_CONFIG);

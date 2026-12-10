@@ -400,9 +400,13 @@ function sacrificeChar(st, uid, why) {
 function goFeral(st, uid, why) {
   var it = st.inst[uid];
   if (it.feral || it.zone !== 'board') return;
-  it.feral = true; it.leashedTo = null;
+  // Power FIRST, leash snap second: a Griselda-leashed creature shows its
+  // +1 Power on the board, so the feral hit must use the power it showed.
+  // (Round 5, M7: a Griselda-leashed Meeting Elemental showed P3 but hit
+  // for 2, because the leash was nulled before effPower ran.)
   var pow = effPower(st, uid);
   if (it.def === 36) pow *= 2; // Shadow IT was never approved
+  it.feral = true; it.leashedTo = null;
   log(st, cname(st, uid) + ' goes FERAL' + (why ? ' (' + why + ')' : '') + ' — leash snaps!');
   damagePlayer(st, it.controller, pow, cname(st, uid));
 }
