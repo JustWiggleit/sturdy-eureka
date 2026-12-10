@@ -24,6 +24,7 @@ var detailZone = 'hand';      // zone the detail modal was opened with (round 7,
 var REPORT_EMAIL = 'trollsquadproductions+technicalissues@gmail.com';
 var WIX_LOGIN_URL = 'https://thenamelesscompany.wixsite.com/mythos-1/membership';
 var isGuest = false;
+var matchRecorded = false; // set when the finished match is sent to the member API (once per match)
 
 /* Report an issue: opens a visible in-app modal with diagnostics, instead
    of navigating straight to mailto: — on devices with no mail app that
@@ -265,16 +266,19 @@ function boot() {
       navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(false); });
     } else done(false);
   };
-  // auth modal wiring
+  // auth modal wiring (email-link only — no password field, no signup toggle)
   el('auth-close').onclick = closeAuthModal;
   el('auth-submit').onclick = submitAuth;
-  el('auth-toggle').onclick = function (e) { e.preventDefault(); authMode = (authMode === 'signin') ? 'signup' : 'signin'; syncAuthModal(); authErr(''); };
   el('auth-guest').onclick = function (e) { e.preventDefault(); closeAuthModal(); };
   el('auth-email').onkeydown = function (e) { if (e.key === 'Enter') submitAuth(); };
-  el('auth-pass').onkeydown = function (e) { if (e.key === 'Enter') submitAuth(); };
   // pop-up wiring
   el('popup-info').onclick = togglePopupInfo;
   if (window.MYTHOS_FIREBASE) window.MYTHOS_FIREBASE.onReady(refreshMemberBadge);
+  // Email-link sign-in opened in another browser: the email was not
+  // stored there, so ask for it to finish signing in.
+  if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE.isSignInLink && window.MYTHOS_FIREBASE.isSignInLink() && window.MYTHOS_FIREBASE.needsEmailForLink()) {
+    openAuthModal(true);
+  }
   hideLoader();
   runOpening();
 }
@@ -296,7 +300,7 @@ function quitToMenu(skipConfirm) {
   showMenuPanel('menu-main');
 }
 function newMatch() {
-  setupDone = false; blockSel = null;
+  setupDone = false; blockSel = null; matchRecorded = false;
   flipped = {}; // fresh match, fresh uids (engine restarts at c1): never let a flip from the last match land on a different card
   seenPhasePopups = {}; lastPhaseKey = null;
   drawQueue.length = 0; drawAnimating = false;
@@ -361,14 +365,38 @@ function refreshCollectionPanel() {
   }
   body.innerHTML = '<p>Loading your collection…</p>';
   FB.getCollection().then(function (cards) {
+    var html = '';
     if (!cards || !cards.length) {
-      body.innerHTML = '<p>No cards owned yet. (If you are a member and this looks wrong, you may be offline.)</p>';
-      return;
+      html = '<p>No cards owned yet. (If you are a member and this looks wrong, you may be offline.)</p>';
+    } else {
+      html = '<p>' + cards.length + ' card entries owned.</p><ul class="collection-list">' +
+        cards.slice(0, 60).map(function (c) {
+          return '<li>' + esc(String(c.cardId)) + ' · ' + esc(String(c.edition)) + ' ×' + (c.quantity || 1) + '</li>';
+        }).join('') + '</ul>';
     }
-    body.innerHTML = '<p>' + cards.length + ' card entries owned.</p><ul class="collection-list">' +
-      cards.slice(0, 60).map(function (c) {
-        return '<li>' + esc(String(c.cardId)) + ' · ' + esc(String(c.edition)) + ' ×' + (c.quantity || 1) + '</li>';
-      }).join('') + '</ul>';
+    // Claim-code redeem (server-side: the code is verified on Nexus and
+    // can only be used once — never redeem from the client alone).
+    html += '<div class="claim-row"><label for="claim-code-input">Redeem a claim code</label>' +
+      '<input id="claim-code-input" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off"> ' +
+      '<button id="claim-redeem-btn">Redeem</button>' +
+      '<p id="claim-status"></p></div>';
+    body.innerHTML = html;
+    var btn = el('claim-redeem-btn');
+    if (btn) btn.onclick = function () {
+      var code = el('claim-code-input').value.trim();
+      var st = el('claim-status');
+      if (!code) { if (st) st.textContent = 'Enter a claim code first.'; return; }
+      btn.disabled = true;
+      FB.redeemClaimCode(code).then(function (res) {
+        btn.disabled = false;
+        var g = res && res.granted;
+        if (st) st.textContent = g && g.card_id ? 'Granted card #' + g.card_id + ' (' + (g.edition || 'standard') + ').' : g && g.tier ? 'Granted tier: ' + g.tier + '.' : 'Code redeemed.';
+        refreshCollectionPanel();
+      }, function (err) {
+        btn.disabled = false;
+        if (st) st.textContent = (err && err.message) || 'Redeem failed.';
+      });
+    };
   }, function () {
     body.innerHTML = '<p>Could not load your collection (offline?).</p>';
   });
@@ -395,12 +423,15 @@ function applySettings() {
 }
 
 /* ---------------- member auth modal + badge ---------------- */
-var authMode = 'signin'; // 'signin' | 'signup'
+// Email-link sign-in (passwordless): the player enters an email, Firebase
+// emails a link, tapping it signs them in. No passwords anywhere.
+// authCompleteLink: this modal opened to finish a sign-in link whose
+// email was not stored (different device/browser).
+var authCompleteLink = false;
 
-function openAuthModal() {
-  authMode = 'signin';
+function openAuthModal(completeLink) {
+  authCompleteLink = !!completeLink;
   el('auth-email').value = '';
-  el('auth-pass').value = '';
   el('auth-wix').href = WIX_LOGIN_URL;
   authErr('');
   syncAuthModal();
@@ -409,12 +440,11 @@ function openAuthModal() {
 }
 function closeAuthModal() { el('auth-modal').style.display = 'none'; }
 function syncAuthModal() {
-  el('auth-title').textContent = authMode === 'signin' ? '🔑 Member sign in' : '📝 Create account';
-  el('auth-sub') && (el('auth-sub').textContent = authMode === 'signin'
-    ? 'Sign in with your MYTHOS member account.'
-    : 'Create a free MYTHOS account. Membership tiers are added after purchase.');
-  el('auth-submit').textContent = authMode === 'signin' ? 'Sign in' : 'Create account';
-  el('auth-toggle').textContent = authMode === 'signin' ? 'Create a new account' : 'Already have an account? Sign in';
+  el('auth-title').textContent = '🔑 Member sign in';
+  el('auth-sub') && (el('auth-sub').textContent = authCompleteLink
+    ? 'You opened a sign-in link — enter the same email to finish signing in.'
+    : 'Enter your email and we will send you a sign-in link. No password needed.');
+  el('auth-submit').textContent = authCompleteLink ? 'Finish sign-in' : 'Email me a sign-in link';
 }
 function authErr(msg) {
   var d = el('auth-error');
@@ -424,13 +454,11 @@ function authErr(msg) {
 function friendlyAuthError(err) {
   var code = (err && err.code) || '';
   var map = {
-    'auth/user-not-found': 'No account found for that email.',
-    'auth/wrong-password': 'Wrong password.',
-    'auth/invalid-credential': 'Wrong email or password.',
     'auth/invalid-email': 'That email address looks invalid.',
-    'auth/email-already-in-use': 'That email is already registered — sign in instead.',
-    'auth/weak-password': 'Password must be at least 6 characters.',
-    'auth/operation-not-allowed': 'Email sign-in is not enabled yet. Play as guest for now.',
+    'auth/invalid-action-code': 'That sign-in link is no longer valid — ask for a new one.',
+    'auth/expired-action-code': 'That sign-in link has expired — ask for a new one.',
+    'auth/user-disabled': 'That account is disabled.',
+    'auth/operation-not-allowed': 'Email-link sign-in is not enabled yet. Play as guest for now.',
     'auth/too-many-requests': 'Too many attempts — try again later.',
     'auth/network-request-failed': 'Network error. Check your connection.'
   };
@@ -440,18 +468,28 @@ function submitAuth() {
   var FB = window.MYTHOS_FIREBASE;
   if (!FB || !FB.isOnline()) { authErr('Not connected to the server. Check your connection and try again.'); return; }
   var email = el('auth-email').value.trim();
-  var pw = el('auth-pass').value;
-  if (!email || !pw) { authErr('Enter your email and password.'); return; }
+  if (!email) { authErr('Enter your email address.'); return; }
   el('auth-submit').disabled = true;
-  var p = authMode === 'signin' ? FB.signInEmail(email, pw) : FB.signUpEmail(email, pw);
-  p.then(function () {
+  var done = function () {
     el('auth-submit').disabled = false;
     closeAuthModal();
     refreshMemberBadge();
-  }, function (err) {
+  };
+  var fail = function (err) {
     el('auth-submit').disabled = false;
     authErr(friendlyAuthError(err));
-  });
+  };
+  if (authCompleteLink) {
+    FB.completeSignInLink(email).then(done, fail);
+  } else {
+    FB.sendSignInLink(email).then(function () {
+      el('auth-submit').disabled = false;
+      // Keep the modal open with the instruction visible — the player
+      // leaves the game to tap the link in their email.
+      el('auth-sub') && (el('auth-sub').textContent = 'Sign-in link sent to ' + email + ' — check your email and tap the link. You can close this and keep playing as a guest meanwhile.');
+      authErr('');
+    }, fail);
+  }
 }
 
 function memberBadgeHTML() {
@@ -1805,6 +1843,23 @@ function renderGameOver() {
   // browsers, which made this button look dead; a real browser never
   // needed the prompt on this screen either.)
   el('btn-gameover-menu').onclick = function () { quitToMenu(true); };
+  // Record the match for signed-in members (vs AI only — hotseat has
+  // two humans on one account, guests have no server profile). Once per
+  // match: refresh() can reach renderGameOver again. Offline, the result
+  // is queued in the client and sent when the API is reachable.
+  if (!matchRecorded && mode === 'ai' && window.MYTHOS_FIREBASE && !window.MYTHOS_FIREBASE.isAnonymous()) {
+    matchRecorded = true;
+    var summary = {
+      result: S.winner === me ? 'win' : 'loss',
+      vs_ai: true,
+      player_deck: deckChoice[0],
+      turns: S.turn,
+      player_sanity: S.players[me].sanity,
+      enemy_sanity: S.players[foe].sanity,
+      rituals_completed: S.players[me].ritualsDone.length,
+    };
+    window.MYTHOS_FIREBASE.recordResult(S.winner === me, true, summary).catch(function () {});
+  }
   renderLog();
 }
 
