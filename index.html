@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MYTHOS: Hostile Takeover — Play the Beta">
 <meta name="twitter:description" content="A horror card battler where middle management is literal. Play free in your browser.">
-<link rel="stylesheet" href="style.css?v=round14">
+<link rel="stylesheet" href="style.css?v=round15">
 <script>
 /* Early error trap: runs before game scripts. Any load failure surfaces the
    loader's Report button instead of a dead page. */
@@ -141,8 +141,11 @@ window.addEventListener('unhandledrejection', function (e) {
   <!-- How to play -->
   <div class="menu-panel" id="menu-howto-panel" style="display:none">
     <h2>How to Play</h2>
-  <details class="howto" open>
-    <summary>How to play (quick)</summary>
+  <!-- Round 15: the redundant collapsible quick-rules toggle inside the
+       How to Play page is gone — the panel already carries the "How to
+       Play" heading, so the summary was a second copy of the same title.
+       The rules list itself is unchanged, still styled by .howto. -->
+  <div class="howto">
     <ul>
       <li>Each player starts at <b>40 sanity</b> — it's your life <i>and</i> your currency.</li>
       <li>Win by breaking the enemy to 0 sanity, completing <b>3 rituals</b>, or decking them out.</li>
@@ -158,7 +161,7 @@ window.addEventListener('unhandledrejection', function (e) {
       <li><b>Rituals</b> need a ritual site (Altar/Grove) + a burned-out character sacrificed. One per turn.</li>
       <li><b>Double-click</b> any card image to zoom it. <b>Long-press and drag</b> a hand card to your field or a staging slot to play it, or to the discard pile. Use the <b>Flip</b> button in a card's detail view to turn it over — flipping is cosmetic, it doesn't change what the card does.</li>
     </ul>
-  </details>
+  </div>
     <button class="menu-back" data-back="menu-main">← Back to menu</button>
   </div>
 
@@ -181,17 +184,29 @@ window.addEventListener('unhandledrejection', function (e) {
        inside #board on every refresh, so the sticky header was destroyed
        and re-created on every phase change and lagged one phase behind.
        It lives here now and only its turn-info text is updated in place. -->
-  <div id="topbar"><span class="game-title">MYTHOS</span><span id="member-chip" class="member-chip"></span><span class="turn-info"></span><span class="topbtns"><button id="btn-log">Log</button><button id="btn-restart">Restart</button><button id="btn-menu">Menu</button><button id="btn-next">Next phase →</button></span></div>
+  <div id="topbar"><span class="game-title">MYTHOS</span><span id="member-chip" class="member-chip"></span><span class="turn-info"></span><span class="topbtns"><button id="btn-log">Log</button><button id="btn-restart">Restart</button><button id="btn-menu">Menu</button><button id="btn-next">Next phase →</button><button id="btn-result" style="display:none">🏆 Result</button></span></div>
   <div id="board"></div>
   <div id="midbar"></div>
   <div id="pending" style="display:none"></div>
   <div id="log" style="display:none"></div>
+  <!-- Round 15: end screen overlay — the final board stays visible dimmed
+       underneath instead of being replaced. Hidden until a winner exists. -->
+  <div id="gameover" style="display:none"></div>
 </div>
 
 <div id="detail" style="display:none">
   <div class="modal">
     <button id="detail-close" class="x">✕</button>
     <div id="detail-body"></div>
+  </div>
+</div>
+
+<!-- Round 15: pile inspection modal (deck / discard counters). -->
+<div id="pile-modal" style="display:none">
+  <div class="modal pile-modal">
+    <button id="pile-close" class="x">✕</button>
+    <h2 id="pile-title">Pile</h2>
+    <div id="pile-body"></div>
   </div>
 </div>
 
@@ -254,17 +269,17 @@ window.addEventListener('unhandledrejection', function (e) {
   </div>
 </div>
 
-<script src="data.js?v=round14"></script>
-<script src="engine.js?v=round14"></script>
-<script src="ai.js?v=round14"></script>
-<script src="net.js?v=round14"></script>
-<script src="ui.js?v=round14"></script>
+<script src="data.js?v=round15"></script>
+<script src="engine.js?v=round15"></script>
+<script src="ai.js?v=round15"></script>
+<script src="net.js?v=round15"></script>
+<script src="ui.js?v=round15"></script>
 <!-- Firebase (identity, collections, stats). Fails soft to offline mode. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=round14"></script>
-<script src="firebase.js?v=round14"></script>
+<script src="firebase-config.js?v=round15"></script>
+<script src="firebase.js?v=round15"></script>
 <script>
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE_CONFIG) {
     window.MYTHOS_FIREBASE.init(window.MYTHOS_FIREBASE_CONFIG);

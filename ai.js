@@ -22,12 +22,31 @@ function sanityBuffer(st, pi) {
   var pl = st.players[pi];
   pl.aboms.forEach(function (u) {
     var it = st.inst[u];
-    if (!it.upkeepPaid) {
+    if (it.feral) {
+      // A feral abomination hits its owner again at the attack phase —
+      // reserve that hit (round 15).
+      try { buf += E.effPower(st, u) || 0; } catch (e) {}
+    } else {
+      // This turn's upkeep is already settled by Main phase, but the same
+      // bill comes due again next turn — reserve it now, or the AI spends
+      // itself into a forced feral death next turn (round 15: Antigravity
+      // 40→17 / 16→4 / 1 sanity, then a -4 feral snap). The old code only
+      // counted upkeep that was still unpaid, which during Main is nothing.
       try { buf += E.effUpkeep(st, u) || 0; } catch (e) {}
-      if (it.feral) { try { buf += E.effPower(st, u) || 0; } catch (e) {} }
     }
   });
   return buf;
+}
+/* Upkeep coming due next turn for board abominations (what the AI must
+ * still be able to pay after spending this turn). */
+function nextUpkeepDue(st, pi) {
+  var total = 0;
+  st.players[pi].aboms.forEach(function (u) {
+    if (!st.inst[u].feral) {
+      try { total += E.effUpkeep(st, u) || 0; } catch (e) {}
+    }
+  });
+  return total;
 }
 function afford(st, pi, cost) {
   // Desperation: at low sanity the +3 caution buffer prices the AI out of
@@ -35,7 +54,10 @@ function afford(st, pi, cost) {
   // (round 5, M8: 12 turns at 5 sanity, 7 cards in hand, no action).
   // At sanity <= 6 any card that does not kill the AI is affordable —
   // playing something beats playing nothing.
-  if (st.players[pi].sanity <= 6) return st.players[pi].sanity > cost;
+  // Round 15: desperation still respects the upkeep bill coming due next
+  // turn — spending the upkeep reserve is what stranded the AI at 1
+  // sanity with a Power-4 creature going feral for -3 (Antigravity).
+  if (st.players[pi].sanity <= 6) return st.players[pi].sanity - cost > nextUpkeepDue(st, pi);
   return st.players[pi].sanity > cost + sanityBuffer(st, pi);
 }
 
@@ -141,12 +163,32 @@ AI.mulliganDecision = function (st, pi) {
 
 AI.upkeep = function (st, pi) {
   var list = E.upkeepList(st, pi);
-  // Red Stapler on the most expensive upkeep first
+  // Red Stapler: offered to the first upkeep>0 creature the AI actually
+  // pays for (round 15: was pinned to list position 0, which could be a
+  // 0-upkeep creature under the new power-first sort, or a creature the AI
+  // deliberately lets go feral — either way the stapler was wasted).
   var hasStaple = st.players[pi].arts.some(function (a) { return st.inst[a].def === 49; });
-  list.sort(function (a, b) { return E.effUpkeep(st, b) - E.effUpkeep(st, a); });
-  list.forEach(function (u, i) {
+  var stapleUsed = false;
+  // Pay the creatures that would hurt most going feral FIRST (round 15):
+  // when the AI cannot pay every upkeep, the skipped creatures' snap hits
+  // decide whether it lives — a skipped Power-4 creature at 1 sanity is a
+  // -4 death, while a skipped Power-1 creature is a scratch. Sort by feral
+  // snap (Power) descending, upkeep descending as tiebreak. The old
+  // upkeep-first order could pay a cheap low-power creature and leave a
+  // lethal snap unpaid.
+  list.sort(function (a, b) {
+    var pa = 0, pb = 0, ua = 0, ub = 0;
+    try { pa = E.effPower(st, a) || 0; } catch (e) {}
+    try { pb = E.effPower(st, b) || 0; } catch (e) {}
+    try { ua = E.effUpkeep(st, a) || 0; } catch (e) {}
+    try { ub = E.effUpkeep(st, b) || 0; } catch (e) {}
+    return (pb - pa) || (ub - ua);
+  });
+  list.forEach(function (u) {
     var uck = E.effUpkeep(st, u);
-    var useStaple = hasStaple && i === 0 && uck > 0;
+    // Tentatively offer the stapler (-1) to this creature; it is only
+    // committed if the AI actually pays — a skip rolls it on to the next.
+    var useStaple = hasStaple && !stapleUsed && uck > 0;
     var effUck = useStaple ? Math.max(0, uck - 1) : uck;
     // Pay any upkeep the AI survives — going feral costs the creature's
     // power twice (the snap hit + the attack-phase feral hit) plus 2 to
@@ -157,11 +199,20 @@ AI.upkeep = function (st, pi) {
     // than the upkeep — a 0-power creature (e.g. a Layoff Swarm with
     // nothing burned out) hits for 0 and is not worth reclaiming — skip
     // the upkeep on purpose instead of paying sanity for nothing.
+    // Round 15: the lethal hole was never the payment (canPay already
+    // forbids paying into <= 0) — it was the SKIP: at 1 sanity, skipping
+    // a Power-4 creature deals a -4 feral snap hit. Nothing can save the
+    // AI at that point; the fix is upstream (sanityBuffer/afford reserve
+    // next turn's upkeep, so the AI never arrives at upkeep with 1 sanity
+    // and a Power-4 creature on board) plus this power-first order, which
+    // pays the most dangerous snaps first when it cannot pay everything.
     var canPay = st.players[pi].sanity - effUck > 0;
     var worthPaying = feralCost(st, u) >= effUck;
     var pay = effUck === 0 || (canPay && worthPaying);
+    if (pay && useStaple) stapleUsed = true;
+    if (!pay) useStaple = false;
     if (!pay && canPay && effUck > 0)
-      E.log(st, st.players[pi].name + ' lets ' + Dd(u, st).name + ' go feral — its upkeep (' + effUck + '◈) costs more than the creature is worth.');
+      E.log(st, st.players[pi].name + ' lets ' + Dd(u, st).name + ' go feral — its upkeep (' + uck + '◈) costs more than the creature is worth.');
     E.upkeepAction(st, pi, u, pay, useStaple);
     if (st.pending && st.pending.player === pi) AI.decide(st);
   });

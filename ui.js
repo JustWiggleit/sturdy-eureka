@@ -28,6 +28,7 @@ var REPORT_EMAIL = 'trollsquadproductions+technicalissues@gmail.com';
 var MEMBERSHIP_URL = 'https://trollsquad.gumroad.com/';
 var isGuest = false;
 var matchRecorded = false; // set when the finished match is sent to the member API (once per match)
+var gameoverDismissed = false; // round 15: the end screen is an overlay — set when the player taps "View final board" so refresh() does not re-show it
 
 /* Report an issue: opens a visible in-app modal with diagnostics, instead
    of navigating straight to mailto: — on devices with no mail app that
@@ -246,6 +247,26 @@ function boot() {
   // Restart still asks first — via the in-app #popup modal
   // (confirmRestart, round 14), not native confirm().
   el('btn-log').onclick = function () { logOpen = !logOpen; el('log').style.display = logOpen ? 'block' : 'none'; };
+  // Round 15: pile inspection — deck / discard counters open a modal.
+  // Delegated on #game-screen: the piles are re-rendered on every refresh,
+  // so a direct binding would not survive. The foe's piles are in the foe
+  // header, the viewing player's in the hand HUD; both carry the same
+  // classes, and the zone decides whose pile it is.
+  el('game-screen').addEventListener('click', function (e) {
+    if (!S) return;
+    var t = e.target && e.target.closest ? e.target.closest('.deckpile, .discardpile') : null;
+    if (!t) return;
+    var foe = !!t.closest('.pzone.foe');
+    var pi = foe ? 1 - meIndex() : meIndex();
+    showPile(pi, t.classList.contains('deckpile') ? 'deck' : 'discard');
+  });
+  el('pile-close').onclick = closePileModal;
+  el('pile-modal').addEventListener('click', function (e) {
+    if (e.target === el('pile-modal')) closePileModal();
+  });
+  // Round 15: re-show the end-screen overlay after "View final board"
+  // dismissed it (gameoverDismissed is cleared so renderGameOver re-renders).
+  el('btn-result').onclick = function () { gameoverDismissed = false; renderGameOver(); };
   el('btn-restart').onclick = function () { confirmRestart(); };
   el('btn-menu').onclick = function () { quitToMenu(true); };
   el('btn-next').onclick = onNextPhase;
@@ -317,6 +338,11 @@ function quitToMenu(skipConfirm) {
   hideToast();
   el('pending').style.display = 'none';
   forceClearOverlays();
+  // Round 15: the end screen is an overlay, not a #board replacement —
+  // forceClearOverlays deliberately does not hide it, so quit here.
+  var go = el('gameover'); if (go) go.style.display = 'none';
+  gameoverDismissed = false;
+  var rb = el('btn-result'); if (rb) rb.style.display = 'none';
   S = null;
   el('game-screen').style.display = 'none';
   el('start-screen').style.display = 'block';
@@ -340,12 +366,27 @@ function confirmRestart() {
 }
 function newMatch() {
   setupDone = false; blockSel = null; matchRecorded = false;
+  gameoverDismissed = false; // round 15: a rematch re-arms the end screen
+  var go0 = el('gameover'); if (go0) go0.style.display = 'none';
+  var rb0 = el('btn-result'); if (rb0) rb0.style.display = 'none';
+  var tb0 = el('topbar'); if (tb0) tb0.style.display = ''; // never hidden now, but a rematch must not inherit a hidden header
   flipped = {}; // fresh match, fresh uids (engine restarts at c1): never let a flip from the last match land on a different card
   seenPhasePopups = {}; lastPhaseKey = null;
   drawQueue.length = 0; drawAnimating = false;
   closePopup();
   forceClearOverlays();
   var decks = [DATA.decks[deckChoice[0]].cards.slice(), DATA.decks[deckChoice[1]].cards.slice()];
+  // Round 15: preload the art for both active decks now, so a newly played
+  // AI card never flashes as a blank dark frame while its .webp streams in.
+  // (No preload existed before — every <img> was fetched lazily on first
+  // render.) The card back is already the placeholder for face-down cards.
+  try {
+    var seen = {};
+    decks[0].concat(decks[1]).forEach(function (id) {
+      if (seen[id]) return; seen[id] = true;
+      var im = new Image(); im.src = imgForDef(id);
+    });
+  } catch (e) {}
   S = E.newGame(decks, { mode: mode, names: [DATA.decks[deckChoice[0]].name, DATA.decks[deckChoice[1]].name] });
   if (mode === 'ai' && AI.mulliganDecision(S, 1)) E.mulligan(S, 1);
   el('start-screen').style.display = 'none';
@@ -369,6 +410,14 @@ function showMenuPanel(id) {
   MENU_PANELS.forEach(function (pid) {
     var n = el(pid); if (n) n.style.display = pid === id ? '' : 'none';
   });
+  // Round 15: "Play as guest" is meaningless once you ARE a guest — hide
+  // it on the mode panel when the Firebase session is anonymous.
+  if (id === 'menu-mode') refreshGuestButton();
+}
+function refreshGuestButton() {
+  var g = el('start-guest'); if (!g) return;
+  var FB = window.MYTHOS_FIREBASE;
+  g.style.display = (FB && FB.isAnonymous && FB.isAnonymous()) ? 'none' : '';
 }
 var pendingMode = 'ai';
 var pendingGuest = false;
@@ -379,7 +428,7 @@ function pickDeckFor(m, guest) {
 }
 function updateDeckNote() {
   var who = pendingMode === 'hotseat' ? 'Player 1' : 'You';
-  el('deck-note').textContent = who + ' picks a deck — the other side gets the other one.';
+  el('deck-note').textContent = who + ' pick a deck — the other side gets the other one.';
 }
 function wireDeckPick(node, key) {
   if (!node) return;
@@ -643,6 +692,7 @@ function refreshMemberBadge() {
   else { b.style.display = 'none'; b.innerHTML = ''; }
   var chip = el('member-chip');
   if (chip) { chip.innerHTML = h || 'Guest'; bindBadgeSignout(chip); }
+  refreshGuestButton(); // round 15: hide "Play as guest" once already a guest
 }
 function bindBadgeSignout(root) {
   var s = root.querySelector('#badge-signout');
@@ -941,8 +991,25 @@ function statLine(uid) { return statParts(uid).join(' · '); }
    between stats, never in the middle of one. The "·" separator lives
    inside the following stat's span, so it can never strand at a line start. */
 function statLineHTML(uid) {
+  // Round 15: the printed numbers on the card art are the BASE stats, but
+  // the caption shows EFFECTIVE stats — The Grove / Micromanager add +1
+  // Flesh, Griselda / Synergy Hound / Glass Cliff / Layoff Swarm add Power
+  // — so a buffed card looked like the art and the UI disagreed (Paper Jam
+  // art 3/1 vs caption F 2/2). A stat above its printed base is marked
+  // gold + bold with a tooltip, so the difference is unmistakable.
+  var d = Dd(uid), it = S.inst[uid];
   return statParts(uid).map(function (p, i) {
-    return '<span class="stat">' + (i ? '· ' : '') + esc(p) + '</span>';
+    var buffed = false;
+    if (d.type === 'Abomination') {
+      if (i === 1 && E.effPower(S, uid) !== (d.power || 0)) buffed = true;
+      if (i === 2 && E.effFlesh(S, uid) !== (d.flesh || 0)) buffed = true;
+    } else if (d.type === 'Character') {
+      if (i === 1 && E.effControl(S, uid) !== (d.control || 0)) buffed = true;
+      if (i === 2 && it.maxPsan !== (d.sanity || 0)) buffed = true;
+    }
+    return '<span class="stat' + (buffed ? ' buffed' : '') + '"' +
+      (buffed ? ' title="Buffed above the printed card — an effect is boosting this stat"' : '') +
+      '>' + (i ? '· ' : '') + esc(p) + '</span>';
   }).join(' ');
 }
 
@@ -1247,7 +1314,7 @@ function charHTML(uid, isFoe) {
     return S.inst[a].leashedTo === uid && !S.inst[a].feral;
   });
   return '<div class="char-group">' + boardCardHTML(uid, isFoe) +
-    (leashed.length ? '<div class="leashed">' + leashed.map(function (a) { return boardCardHTML(a, isFoe); }).join('') + '</div>' : '') +
+    (leashed.length ? '<div class="leashed" title="Leashed to ' + esc(cname(uid)) + ': this abomination is bound to the character above — it attacks and blocks only through its handler, and goes feral (free, and dangerous) if the handler leaves play.">' + leashed.map(function (a) { return boardCardHTML(a, isFoe); }).join('') + '</div>' : '') +
     '</div>';
 }
 
@@ -1756,7 +1823,11 @@ function renderPending() {
   }
   h += '</div>';
   var box = el('pending');
-  box.innerHTML = h; box.style.display = 'block';
+  box.innerHTML = h; box.style.display = 'flex';
+  // Round 15: this was 'block', which broke the flex centering in
+  // style.css (#pending is display:flex, align/justify center) and docked
+  // every choice prompt top-left over the nav bar and left battlefield
+  // cards. Same bug the auth-modal comment warns about — never 'block'.
   // Sleep targeting is the one pending decision whose targets live on the
   // board: the full-screen #pending backdrop used to swallow every board
   // tap, so a foe staging card could never be picked by tapping it even
@@ -1972,31 +2043,72 @@ function aiStep() {
 
 /* resolve button appears in midbar during the resolve phase */
 function renderLog() {
-  var h = S.log.slice(-100).map(function (e) { return '<div>[' + e.turn + '/' + e.phase + '] ' + esc(e.msg) + '</div>'; }).join('');
+  // Round 15: the Log drawer now has a header + ✕ close button (it used to
+  // close only by clicking Log again). The header is part of this string
+  // because renderLog() rewrites #log's innerHTML on every refresh — static
+  // markup inside #log would be wiped on the next render. Re-bound here.
+  var h = '<div class="log-head"><span>LOG</span><button id="log-close" class="log-close" title="Close log">✕</button></div>' +
+    S.log.slice(-100).map(function (e) { return '<div>[' + e.turn + '/' + e.phase + '] ' + esc(e.msg) + '</div>'; }).join('');
   el('log').innerHTML = h;
+  var lc = el('log-close');
+  if (lc) lc.onclick = function () { logOpen = false; el('log').style.display = 'none'; };
   el('log').scrollTop = el('log').scrollHeight;
 }
 
+/* Round 15: pile inspection. Clicking the deck or discard counter opens a
+   modal listing that pile's cards (discard: most recent first, every card;
+   deck: grouped by name with counts — the draw order is never revealed).
+   Works for either player's piles; the foe's are in the foe header, the
+   viewing player's in the hand HUD. Bound once by delegation on
+   #game-screen (the piles are re-rendered on every refresh, so a direct
+   binding would not survive). A click right after a drag-drop on the pile
+   cannot reach this: a drag's mouseup target is the hand card, so the
+   click lands on their common ancestor, not the pile. */
+function showPile(pi, kind) {
+  var pl = S.players[pi];
+  var title = (pi === meIndex() ? 'Your ' : S.players[pi].name + "'s ") + (kind === 'deck' ? 'deck' : 'discard pile');
+  var body = '';
+  if (kind === 'discard') {
+    var uids = pl.discard.slice().reverse(); // most recent first
+    if (!uids.length) body = '<p class="pile-sub">Empty — nothing discarded yet.</p>';
+    else body = '<p class="pile-sub">' + uids.length + ' card' + (uids.length === 1 ? '' : 's') + ' — most recent first.</p><div class="pile-grid">' +
+      uids.map(function (u) {
+        var d = cardDef(S.inst[u].def);
+        return '<div class="pile-item"><img src="' + imgFor(u) + '" alt="' + esc(d.name) + '"><div>' + esc(d.name) + '</div></div>';
+      }).join('') + '</div>';
+  } else {
+    var counts = {};
+    pl.deck.forEach(function (u) { var id = S.inst[u].def; counts[id] = (counts[id] || 0) + 1; });
+    var ids = Object.keys(counts).map(Number).sort(function (a, b) {
+      var na = cardDef(a).name, nb = cardDef(b).name;
+      return na < nb ? -1 : na > nb ? 1 : 0;
+    });
+    if (!ids.length) body = '<p class="pile-sub">Empty — the deck is gone.</p>';
+    else body = '<p class="pile-sub">' + pl.deck.length + ' cards — grouped by name (draw order hidden).</p><div class="pile-grid">' +
+      ids.map(function (id) {
+        var d = cardDef(id);
+        return '<div class="pile-item"><img src="' + imgForDef(id) + '" alt="' + esc(d.name) + '"><div>' + esc(d.name) + (counts[id] > 1 ? ' <span class="pile-count">×' + counts[id] + '</span>' : '') + '</div></div>';
+      }).join('') + '</div>';
+  }
+  el('pile-title').textContent = title;
+  el('pile-body').innerHTML = body;
+  el('pile-modal').style.display = 'flex';
+}
+function closePileModal() { el('pile-modal').style.display = 'none'; }
+
 function renderGameOver() {
-  // Belt and braces: the end screen owns the viewport — nothing transient
-  // (popup, toast, pending box) may sit on top of it, even if this is
-  // reached by a path that skipped refresh()'s clear. The static topbar
-  // is hidden too: the end screen replaces the board, header included.
-  var tb = el('topbar'); if (tb) tb.style.display = 'none';
+  // Round 15: the end screen is a centered overlay over the FINAL BOARD,
+  // not a replacement for it. The old version hid the topbar and overwrote
+  // #board with a bare banner on an empty dark screen, so a win by upkeep
+  // death looked inexplicable (no board, no Log). The board stays put
+  // underneath (dimmed by the overlay); "View final board" dismisses the
+  // overlay and the topbar's 🏆 Result button brings it back. "Play again"
+  // is a rematch with the same decks — it no longer reloads the page and
+  // replays the "MYTHOS presents" intro.
   closePopup();
   hideToast();
   el('pending').style.display = 'none';
   var me = meIndex(), foe = 1 - me;
-  el('board').innerHTML = '<div class="setup-box"><h1>' + (S.winner === 0 && mode === 'ai' ? 'YOU WIN' : S.winner === 1 && mode === 'ai' ? 'THE AI WINS' : esc(S.players[S.winner].name) + ' WINS') + '</h1>' +
-    '<p>' + esc(S.winReason) + '</p>' +
-    '<p>Turns: ' + S.turn + ' · Final sanity — ' + esc(S.players[me].name) + ': ' + S.players[me].sanity + ' · ' + esc(S.players[foe].name) + ': ' + S.players[foe].sanity + ' · Rituals: ' + S.players[me].ritualsDone.length + '/3</p>' +
-    '<button id="btn-again">Play again</button> <button id="btn-gameover-menu">Menu</button></div>';
-  el('btn-again').onclick = function () { location.reload(); };
-  // The match is already over, so there is nothing to abandon: skip the
-  // native confirm() here. (confirm() auto-dismisses as "no" in automated
-  // browsers, which made this button look dead; a real browser never
-  // needed the prompt on this screen either.)
-  el('btn-gameover-menu').onclick = function () { quitToMenu(true); };
   // Record the match for signed-in members (vs AI only — hotseat has
   // two humans on one account, guests have no server profile). Once per
   // match: refresh() can reach renderGameOver again. Offline, the result
@@ -2014,6 +2126,26 @@ function renderGameOver() {
     };
     window.MYTHOS_FIREBASE.recordResult(S.winner === me, true, summary).catch(function () {});
   }
+  if (gameoverDismissed) { renderLog(); return; }
+  // The topbar hides while the overlay is up: it carries the live turn
+  // header, and there is no live turn once the match is over (the header
+  // would go stale — and the harness's phaseInfo() reads it as the match
+  // state). "View final board" shows it again with the Result button.
+  var tb = el('topbar'); if (tb) tb.style.display = 'none';
+  var go = el('gameover');
+  go.innerHTML = '<div class="gameover-box"><h1>' + (S.winner === 0 && mode === 'ai' ? 'YOU WIN' : S.winner === 1 && mode === 'ai' ? 'THE AI WINS' : esc(S.players[S.winner].name) + ' WINS') + '</h1>' +
+    '<p>' + esc(S.winReason) + '</p>' +
+    '<p>Turns: ' + S.turn + ' · Final sanity — ' + esc(S.players[me].name) + ': ' + S.players[me].sanity + ' · ' + esc(S.players[foe].name) + ': ' + S.players[foe].sanity + ' · Rituals: ' + S.players[me].ritualsDone.length + '/3</p>' +
+    '<button id="btn-again">Play again</button> <button id="btn-view-board">View final board</button> <button id="btn-gameover-menu">Menu</button></div>';
+  go.style.display = 'flex';
+  var rb = el('btn-result'); if (rb) rb.style.display = '';
+  el('btn-again').onclick = function () { newMatch(); };
+  // The match is already over, so there is nothing to abandon: skip the
+  // native confirm() here. (confirm() auto-dismisses as "no" in automated
+  // browsers, which made this button look dead; a real browser never
+  // needed the prompt on this screen either.)
+  el('btn-gameover-menu').onclick = function () { quitToMenu(true); };
+  el('btn-view-board').onclick = function () { gameoverDismissed = true; el('gameover').style.display = 'none'; var tb2 = el('topbar'); if (tb2) tb2.style.display = ''; };
   renderLog();
 }
 
@@ -2097,13 +2229,16 @@ function forceClearOverlays() {
   // phase IS End, and drop it on any other phase change.
   targeting = null; blockSel = null; selHand = null;
   if (S && S.phase !== 'end') discardMode = false;
-  ['popup', 'detail', 'zoom'].forEach(function (id) {
+  ['popup', 'detail', 'zoom', 'pile-modal'].forEach(function (id) {
     var n = el(id); if (n) n.style.display = 'none';
   });
   // NOTE: 'auth-modal' is deliberately NOT in this list. It is app-level
   // UI, not a phase-owned overlay — a login window must survive phase and
   // turn changes (the link-sent state tells the player to keep playing
   // meanwhile). It closes only by explicit action or successful sign-in.
+  // 'gameover' is likewise NOT here: the end screen is an overlay over the
+  // final board (round 15) and must survive refresh() calls after the win;
+  // it closes only via its own buttons, newMatch(), or quitToMenu().
   if (dragState) cleanupDrag();
   // belt and braces: both of these remove themselves, but a lost drop or
   // interrupted animation must never leave a click-eating element behind
@@ -2245,6 +2380,16 @@ window.MYTHOS_TEST = {
   // Live game state, for the DOM harness / browser re-tests: the current
   // match object S (players[].staging / chars / aboms, inst, phase, ...).
   getState: function () { return S; },
-  engine: E
+  engine: E,
+  // Round 15 test hooks: ui.js is an IIFE, so its functions are not
+  // globals — the DOM harness reaches them through here.
+  refresh: refresh,
+  renderPending: renderPending,
+  renderLog: renderLog,
+  showPile: showPile,
+  closePileModal: closePileModal,
+  pickDeckFor: pickDeckFor,
+  refreshGuestButton: refreshGuestButton,
+  newMatch: newMatch
 };
 })();

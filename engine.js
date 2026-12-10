@@ -104,8 +104,13 @@ function shuffle(st, arr) {
   }
 }
 
-function log(st, msg) {
-  st.log.push({ turn: st.turn, phase: st.phase, msg: msg });
+/* The tag is a snapshot of the live phase at call time — except when the
+   caller passes one explicitly. beginTurn/advanceStaging run while the
+   phase is still the PREVIOUS turn's 'end', so their start-of-turn entries
+   were stamped [n/end] (round 15); they pass 'start' instead. There is no
+   'start' phase in PHASES — the tag is display-only. */
+function log(st, msg, tag) {
+  st.log.push({ turn: st.turn, phase: tag || st.phase, msg: msg });
   if (st.log.length > 400) st.log.splice(0, st.log.length - 400);
 }
 MYTHOS.log = log;
@@ -552,7 +557,7 @@ function beginTurn(st) {
     it.justEntered = false; it.stapleOff = false; it.upkeepPaid = false;
     it.pMod = 0; it.fMod = 0; it.cMod = 0;
   });
-  if (expiring.length) log(st, 'End-of-turn effects wear off: ' + expiring.join(', ') + '.');
+  if (expiring.length) log(st, 'End-of-turn effects wear off: ' + expiring.join(', ') + '.', 'start');
   // A creature whose borrowed flesh wore off with lethal damage already
   // on it is destroyed now: the lethal-damage rule applies when the
   // numbers change, not only at the moment damage is dealt. (Without
@@ -561,7 +566,7 @@ function beginTurn(st) {
   Object.keys(st.inst).forEach(function (uid) {
     var it = st.inst[uid];
     if (it.zone === 'board' && D(it.def).type === 'Abomination' && it.dmg >= effFlesh(st, uid)) {
-      log(st, cname(st, uid) + ' collapses as its borrowed flesh wears off.');
+      log(st, cname(st, uid) + ' collapses as its borrowed flesh wears off.', 'start');
       destroyAbom(st, uid, 'worn-off flesh');
     }
   });
@@ -571,7 +576,7 @@ function beginTurn(st) {
     if (it.asleepUntil < st.turn && it.asleepUntil !== -1) it.asleepUntil = -1;
     if (it.noAbilUntil < st.turn && it.noAbilUntil !== -1) it.noAbilUntil = -1;
   });
-  log(st, '—— Turn ' + st.turn + ': ' + pl.name + ' ——');
+  log(st, '—— Turn ' + st.turn + ': ' + pl.name + ' ——', 'start');
   // Staging advances at the start of the owner's turn: the creatures they
   // summoned last turn are no longer sick and join the fight. This runs
   // after the justEntered reset above, so an advanced creature can attack
@@ -957,14 +962,14 @@ function advanceStaging(st, pi) {
     if (it.leashedTo) {
       var handler = st.inst[it.leashedTo];
       if (!handler || handler.zone !== 'board') {
-        log(st, cname(st, uid) + "'s handler is gone — its leash snaps as it advances.");
+        log(st, cname(st, uid) + "'s handler is gone — its leash snaps as it advances.", 'start');
         it.leashedTo = null;
       }
     }
     it.zone = 'board'; it.justEntered = false;
     if (D(it.def).type === 'Character') pl.chars.push(uid);
     else pl.aboms.push(uid);
-    log(st, cname(st, uid) + ' advances from staging to the battlefield.');
+    log(st, cname(st, uid) + ' advances from staging to the battlefield.', 'start');
   });
 }
 
@@ -972,9 +977,9 @@ function onEnter(st, it) {
   var p = it.controller, id = it.def, d = D(id);
   log(st, cname(st, it.uid) + ' enters play.');
   switch (id) {
-    case 1: { // Supreme Worshiper
+    case 1: { // The Supreme Worshiper (name/title match the printed card art — round 15)
       var others = st.players[p].chars.filter(function (u) { return u !== it.uid; }).length;
-      if (others) gainSanity(st, p, 2 * others, 'Supreme Worshiper');
+      if (others) gainSanity(st, p, 2 * others, 'The Supreme Worshiper');
       break;
     }
     case 2: // Xochitl
