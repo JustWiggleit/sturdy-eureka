@@ -307,6 +307,10 @@ function boot() {
     el('auth-email').focus();
   };
   el('auth-signout').onclick = function (e) { e.preventDefault(); signOutFromModal(); };
+  // Nexus ID hub option (additional to email-link, which is untouched):
+  // sends the player to mythoshub.org and back with a one-time token.
+  var nexusBtn = el('auth-nexus');
+  if (nexusBtn) nexusBtn.onclick = function (e) { e.preventDefault(); signInWithNexusId(); };
   // Backdrop click + Escape close the login window (the window itself is
   // the .modal child; a click on the overlay around it dismisses).
   el('auth-modal').addEventListener('click', function (e) {
@@ -323,6 +327,11 @@ function boot() {
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE.isSignInLink && window.MYTHOS_FIREBASE.isSignInLink() && window.MYTHOS_FIREBASE.needsEmailForLink()) {
     openAuthModal(true);
   }
+  // Nexus ID: redeem a returning ?nexus_token= once (the client strips
+  // it from the URL and caches the member — no polling, page views after
+  // this cost zero network calls). Guarded: if the client script ever
+  // fails to load, the email-link flow above still works on its own.
+  initNexusId();
   hideLoader();
   runOpening();
 }
@@ -417,7 +426,9 @@ function showMenuPanel(id) {
 function refreshGuestButton() {
   var g = el('start-guest'); if (!g) return;
   var FB = window.MYTHOS_FIREBASE;
-  g.style.display = (FB && FB.isAnonymous && FB.isAnonymous()) ? 'none' : '';
+  // A Nexus ID member is not a guest even though their Firebase session
+  // is anonymous — like an email-link member, they keep the guest option.
+  g.style.display = (FB && FB.isAnonymous && FB.isAnonymous() && !nexusMember()) ? 'none' : '';
 }
 var pendingMode = 'ai';
 var pendingGuest = false;
@@ -529,6 +540,54 @@ var authState = 'form';       // 'form' | 'sent' | 'completing' | 'signedin'
 var authBusy = false;
 var authSentEmail = '';
 
+/* Nexus ID hub sign-in (mythoshub.org, Dec 12, 2026): an ADDITIONAL
+ * option in this same login window. The email-link flow above/below is
+ * untouched — same four states, same isAuthReady guard. The hub client
+ * (nexus-id-client.js) redeems the one-time ?nexus_token= on return and
+ * caches the member record on the device; reads here are cache-only, so
+ * there is no polling and no per-page-view network cost. Every NexusID
+ * use is guarded so a failed client load can never break email-link. */
+var nexusReturn = /[?&]nexus_token=/.test(window.location.href);
+function nexusMember() {
+  try {
+    return (window.NexusID && window.NexusID.getMember) ? window.NexusID.getMember() : null;
+  } catch (e) { return null; }
+}
+function initNexusId() {
+  if (!window.NexusID || !window.NexusID.init) return;
+  try {
+    if (window.NexusID.onChange) {
+      window.NexusID.onChange(function () {
+        refreshMemberBadge();
+        if (authIsOpen() && authState === 'signedin') syncAuthModal();
+      });
+    }
+    window.NexusID.init().then(function (member) {
+      refreshMemberBadge();
+      if (!nexusReturn) return;
+      nexusReturn = false;
+      // Back from the hub: show the result in the login window. An
+      // email-link completion in progress keeps priority (its modal is
+      // already open in 'completing' state from boot).
+      if (authIsOpen() && authState === 'completing') return;
+      openAuthModal();
+      if (!member) authErr('Nexus ID sign-in did not finish — the link may have expired. Try again.');
+    }, function () { /* redeem failures resolve to the cached member; nothing to do */ });
+  } catch (e) { /* hub client is optional; email-link stands alone */ }
+}
+function signInWithNexusId() {
+  if (!window.NexusID || !window.NexusID.signIn) {
+    authErr('Nexus ID is not available right now. Use the email sign-in link instead.');
+    return;
+  }
+  var btn = el('auth-nexus');
+  if (btn) { btn.disabled = true; btn.textContent = 'Redirecting to Nexus ID…'; }
+  // No argument: the client builds https://mythoshub.org/?return_to=
+  // <this page>, and the hub sends the member back here with a
+  // one-time ?nexus_token= that initNexusId() redeems on load.
+  window.NexusID.signIn();
+}
+
 function authIsOpen() {
   var m = el('auth-modal');
   return !!m && m.style.display !== 'none';
@@ -540,12 +599,17 @@ function openAuthModal(completeLink) {
   authErr('');
   authBusy = false;
   el('auth-submit').disabled = false;
+  var nexusBtn = el('auth-nexus');
+  if (nexusBtn) { nexusBtn.disabled = false; nexusBtn.textContent = 'Sign in with Nexus ID'; }
   if (FB && FB.isOnline() && !FB.isAnonymous()) {
     // Already signed in: show the account, not the email form.
     authState = 'signedin';
   } else if (completeLink) {
     authState = 'completing';
     el('auth-email').value = '';
+  } else if (nexusMember()) {
+    // Signed in through the Nexus ID hub: same account view.
+    authState = 'signedin';
   } else {
     authState = 'form';
     // Prefill the last email a link was sent to (same browser), so a
@@ -575,14 +639,32 @@ function syncAuthModal() {
   var sub = el('auth-sub');
   if (authState === 'signedin') {
     el('auth-title').textContent = '👑 Member account';
-    if (sub) sub.textContent = 'You are signed in.';
     form.style.display = 'none';
     signed.style.display = 'block';
-    var p = FB ? FB.getProfile() : null;
-    el('auth-si-email').textContent = (p && p.email) || '—';
-    el('auth-si-tier').textContent = p ? String(p.memberTier || 'none').toUpperCase() : 'Loading…';
-    el('auth-si-serial').textContent = p ? ('#' + p.serialId) : '—';
-    el('auth-si-status').textContent = p ? String(p.memberStatus || 'none') : '—';
+    var p = (FB && FB.isOnline() && !FB.isAnonymous()) ? FB.getProfile() : null;
+    if (p) {
+      if (sub) sub.textContent = 'You are signed in.';
+      el('auth-si-email').textContent = p.email || '—';
+      el('auth-si-tier').textContent = String(p.memberTier || 'none').toUpperCase();
+      el('auth-si-serial').textContent = '#' + p.serialId;
+      el('auth-si-status').textContent = String(p.memberStatus || 'none');
+      return;
+    }
+    var nm = nexusMember();
+    if (nm) {
+      // Nexus ID session: the cached hub member record, same rows.
+      if (sub) sub.textContent = 'You are signed in with Nexus ID.';
+      el('auth-si-email').textContent = nm.email || '—';
+      el('auth-si-tier').textContent = String(nm.member_tier || 'none').toUpperCase();
+      el('auth-si-serial').textContent = nm.serial_id != null ? ('#' + nm.serial_id) : '—';
+      el('auth-si-status').textContent = String(nm.member_status || 'none');
+      return;
+    }
+    if (sub) sub.textContent = 'You are signed in.';
+    el('auth-si-email').textContent = '—';
+    el('auth-si-tier').textContent = 'Loading…';
+    el('auth-si-serial').textContent = '—';
+    el('auth-si-status').textContent = '—';
     return;
   }
   form.style.display = 'block';
@@ -665,7 +747,18 @@ function submitAuth() {
 }
 function signOutFromModal() {
   var FB = window.MYTHOS_FIREBASE;
-  if (!FB) { closeAuthModal(); return; }
+  // Clear the Nexus ID session too — signing out means signed out,
+  // whichever door the member came in through.
+  if (window.NexusID && window.NexusID.signOut) {
+    try { window.NexusID.signOut(); } catch (e) {}
+  }
+  if (!FB) {
+    authState = 'form';
+    el('auth-email').value = '';
+    syncAuthModal();
+    refreshMemberBadge();
+    return;
+  }
   FB.signOut().then(function () {
     authState = 'form';
     el('auth-email').value = '';
@@ -676,12 +769,24 @@ function signOutFromModal() {
 
 function memberBadgeHTML() {
   var FB = window.MYTHOS_FIREBASE;
-  if (!FB || !FB.isOnline()) return '';
-  if (FB.isMember()) {
-    var t = String(FB.getProfile().memberTier).toUpperCase();
-    return '👑 Membership: <b>' + esc(t) + '</b> · <a id="badge-signout" href="#">Sign out</a>';
+  if (FB && FB.isOnline()) {
+    if (FB.isMember()) {
+      var t = String(FB.getProfile().memberTier).toUpperCase();
+      return '👑 Membership: <b>' + esc(t) + '</b> · <a id="badge-signout" href="#">Sign out</a>';
+    }
+    if (!FB.isAnonymous()) return 'Signed in (free account) · <a id="badge-signout" href="#">Sign out</a>';
   }
-  if (!FB.isAnonymous()) return 'Signed in (free account) · <a id="badge-signout" href="#">Sign out</a>';
+  // Nexus ID session (Firebase is anonymous or offline): same badge,
+  // same tier display, from the cached hub member record.
+  var nm = nexusMember();
+  if (nm) {
+    var nt = String(nm.member_tier || 'none').toUpperCase();
+    if (nt === 'CULTIST' || nt === 'OPERATIVE' || nt === 'OVERLORD') {
+      return '👑 Membership: <b>' + esc(nt) + '</b> · <a id="badge-signout" href="#">Sign out</a>';
+    }
+    return 'Signed in with Nexus ID (free account) · <a id="badge-signout" href="#">Sign out</a>';
+  }
+  if (!FB || !FB.isOnline()) return '';
   return 'Guest';
 }
 function refreshMemberBadge() {
@@ -698,7 +803,15 @@ function bindBadgeSignout(root) {
   var s = root.querySelector('#badge-signout');
   if (s) s.onclick = function (e) {
     e.preventDefault();
-    window.MYTHOS_FIREBASE.signOut().then(function () { refreshMemberBadge(); });
+    if (window.NexusID && window.NexusID.signOut) {
+      try { window.NexusID.signOut(); } catch (err) {}
+    }
+    var FB = window.MYTHOS_FIREBASE;
+    if (FB && FB.isOnline() && !FB.isAnonymous()) {
+      FB.signOut().then(function () { refreshMemberBadge(); });
+    } else {
+      refreshMemberBadge();
+    }
   };
 }
 
@@ -2491,6 +2604,9 @@ window.MYTHOS_TEST = {
   closeAuthModal: closeAuthModal,
   getAuthState: function () { return authState; },
   authIsOpen: authIsOpen,
+  // Nexus ID hub: cached member record (null when signed out).
+  getNexusMember: nexusMember,
+  signInWithNexusId: signInWithNexusId,
   // Live game state, for the DOM harness / browser re-tests: the current
   // match object S (players[].staging / chars / aboms, inst, phase, ...).
   getState: function () { return S; },

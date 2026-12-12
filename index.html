@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="MYTHOS: Hostile Takeover — Play the Beta">
 <meta name="twitter:description" content="A horror card battler where middle management is literal. Play free in your browser.">
-<link rel="stylesheet" href="style.css?v=round17">
+<link rel="stylesheet" href="style.css?v=nexusid1">
 <script>
 /* Early error trap: runs before game scripts. Any load failure surfaces the
    loader's Report button instead of a dead page. */
@@ -227,6 +227,9 @@ window.addEventListener('unhandledrejection', function (e) {
       <input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com">
       <div id="auth-error" class="auth-error" style="display:none"></div>
       <button id="auth-submit" class="auth-submit">Email me a sign-in link</button>
+      <div class="auth-divider" aria-hidden="true"><span>or</span></div>
+      <button id="auth-nexus" class="auth-submit auth-nexus" type="button">Sign in with Nexus ID</button>
+      <p class="auth-alt">One sign-in for every MYTHOS site — Google or email link at the hub.</p>
       <p class="auth-alt" id="auth-change-row" style="display:none"><a id="auth-change-email" href="#">Use a different email</a></p>
       <p class="auth-alt"><a id="auth-guest" href="#">Continue as guest</a> · <a id="auth-membership" href="#" target="_blank" rel="noopener">Get membership</a></p>
     </div>
@@ -273,7 +276,11 @@ window.addEventListener('unhandledrejection', function (e) {
 <script src="engine.js?v=round17"></script>
 <script src="ai.js?v=round17"></script>
 <script src="net.js?v=round17"></script>
-<script src="ui.js?v=round17"></script>
+<!-- Nexus ID hub client (mythoshub.org): additional sign-in option in
+     the login window. Fails soft — ui.js guards every NexusID use, so
+     the email-link flow still works if this file ever fails to load. -->
+<script src="nexus-id-client.js?v=nexusid1"></script>
+<script src="ui.js?v=nexusid1"></script>
 <!-- Firebase (identity, collections, stats). Fails soft to offline mode. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>

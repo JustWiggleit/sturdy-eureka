@@ -657,6 +657,12 @@ body.dragging .pzone.me .staging-slot.drop-over {
 .auth-row b { color: var(--ink); font-weight: normal; text-align: right; overflow-wrap: anywhere; }
 .auth-signout { background: var(--panel2); color: var(--ink); border: 1px solid var(--gold); }
 .auth-signout:hover { background: #3a2a12; }
+/* Nexus ID hub option: secondary to the email-link button (outline, not
+   filled gold), separated by an "or" divider. Same 48px touch target. */
+.auth-divider { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 13px; margin-top: 10px; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; border-top: 1px solid #2a2a3a; }
+.auth-nexus { background: var(--panel2); color: var(--ink); border: 1px solid var(--gold); margin-top: 0; }
+.auth-nexus:hover { background: #3a2a12; }
 /* Short viewports (landscape phones): keep the window inside the screen
    and still centered — the flex overlay handles the centering, this just
    shrinks the window's own chrome so it fits. */
