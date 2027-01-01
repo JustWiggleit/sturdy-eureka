@@ -142,6 +142,7 @@ function finishOpening() {
     o.style.display = 'none';
     o.classList.remove('opening-fade');
   }, reduceMotionOn() ? 0 : 500);
+  maybeOpenPendingClaim();
 }
 
 function runLoadingBeat() {
@@ -321,7 +322,13 @@ function boot() {
   });
   // pop-up wiring
   el('popup-info').onclick = togglePopupInfo;
-  if (window.MYTHOS_FIREBASE) window.MYTHOS_FIREBASE.onReady(refreshMemberBadge);
+  captureClaimCodeFromUrl();
+  if (window.MYTHOS_FIREBASE) {
+    window.MYTHOS_FIREBASE.onReady(function () {
+      refreshMemberBadge();
+      if (getPendingClaimCode() && !openingBeat && !S) maybeOpenPendingClaim();
+    });
+  }
   // Email-link sign-in opened in another browser: the email was not
   // stored there, so ask for it to finish signing in.
   if (window.MYTHOS_FIREBASE && window.MYTHOS_FIREBASE.isSignInLink && window.MYTHOS_FIREBASE.isSignInLink() && window.MYTHOS_FIREBASE.needsEmailForLink()) {
@@ -454,42 +461,104 @@ function startPickedDeck(key) {
   mode = pendingMode; isGuest = pendingGuest;
   newMatch();
 }
+var PENDING_CLAIM_KEY = 'mythos_pending_claim_code';
+function getPendingClaimCode() {
+  try { return (sessionStorage.getItem(PENDING_CLAIM_KEY) || '').trim(); } catch (e) { return ''; }
+}
+function setPendingClaimCode(code) {
+  try {
+    var c = String(code || '').trim();
+    if (c) sessionStorage.setItem(PENDING_CLAIM_KEY, c);
+    else sessionStorage.removeItem(PENDING_CLAIM_KEY);
+  } catch (e) {}
+}
+function clearPendingClaimCode() { setPendingClaimCode(''); }
+function captureClaimCodeFromUrl() {
+  try {
+    var params = new URLSearchParams(window.location.search || '');
+    var raw = params.get('claim') || params.get('code');
+    if (!raw || !raw.trim()) return '';
+    var code = raw.trim();
+    setPendingClaimCode(code);
+    params.delete('claim');
+    params.delete('code');
+    var qs = params.toString();
+    var cleanUrl = window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || '');
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', cleanUrl);
+    }
+    return code;
+  } catch (e) { return ''; }
+}
+function maybeOpenPendingClaim() {
+  var code = getPendingClaimCode();
+  if (!code || S) return false;
+  showMenuPanel('menu-collection-panel');
+  refreshCollectionPanel();
+  return true;
+}
+function cardNameForId(cardId) {
+  var idNum = Number(cardId);
+  var list = (DATA && DATA.cards) ? DATA.cards : [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === idNum || list[i].num === String(cardId)) return list[i].name;
+  }
+  return 'Card #' + cardId;
+}
 function refreshCollectionPanel() {
   var body = el('collection-body');
   if (!body) return;
   var FB = window.MYTHOS_FIREBASE;
+  var pendingCode = getPendingClaimCode();
   if (!FB || FB.isAnonymous()) {
-    body.innerHTML = '<p>Sign in as a member to see your owned cards. Guest collections are not stored yet.</p>';
+    var guestHtml = '<p>Sign in as a member to see your owned cards. Guest collections are not stored yet.</p>';
+    if (pendingCode) {
+      guestHtml = '<p><strong>QR / NFC claim code ready:</strong> <code>' + esc(pendingCode) + '</code></p>' +
+        '<p>Sign in as a member to redeem this code into your Nexus collection.</p>' +
+        '<p><button id="claim-signin-btn">Sign in to redeem</button></p>';
+    }
+    body.innerHTML = guestHtml;
+    var sbtn = el('claim-signin-btn');
+    if (sbtn) sbtn.onclick = function () { openAuthModal(); };
     return;
   }
   body.innerHTML = '<p>Loading your collection…</p>';
   FB.getCollection().then(function (cards) {
     var html = '';
+    var totalSetCards = (DATA && DATA.cards) ? DATA.cards.length : 60;
     if (!cards || !cards.length) {
-      html = '<p>No cards owned yet. (If you are a member and this looks wrong, you may be offline.)</p>';
+      html = '<p>0 / ' + totalSetCards + ' Set 001 cards collected. (If you are a member and this looks wrong, you may be offline.)</p>';
     } else {
-      html = '<p>' + cards.length + ' card entries owned.</p><ul class="collection-list">' +
+      var seenIds = {};
+      cards.forEach(function (c) { seenIds[String(c.cardId)] = true; });
+      var uniqueCount = Object.keys(seenIds).length;
+      html = '<p><strong>' + uniqueCount + ' / ' + totalSetCards + '</strong> unique Set 001 cards collected (' + cards.length + ' entries).</p><ul class="collection-list">' +
         cards.slice(0, 60).map(function (c) {
-          return '<li>' + esc(String(c.cardId)) + ' · ' + esc(String(c.edition)) + ' ×' + (c.quantity || 1) + '</li>';
+          return '<li>' + esc(cardNameForId(c.cardId)) + ' (#' + esc(String(c.cardId)) + ') · ' + esc(String(c.edition)) + ' ×' + (c.quantity || 1) + '</li>';
         }).join('') + '</ul>';
     }
     // Claim-code redeem (server-side: the code is verified on Nexus and
     // can only be used once — never redeem from the client alone).
     html += '<div class="claim-row"><label for="claim-code-input">Redeem a claim code</label>' +
-      '<input id="claim-code-input" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off"> ' +
+      '<input id="claim-code-input" type="text" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" value="' + esc(pendingCode) + '"> ' +
       '<button id="claim-redeem-btn">Redeem</button>' +
-      '<p id="claim-status"></p></div>';
+      '<p id="claim-status">' + (pendingCode ? 'QR/NFC claim code loaded — tap Redeem to claim.' : '') + '</p></div>';
     body.innerHTML = html;
     var btn = el('claim-redeem-btn');
+    if (pendingCode && btn) {
+      try { btn.focus(); } catch (e) {}
+    }
     if (btn) btn.onclick = function () {
       var code = el('claim-code-input').value.trim();
       var st = el('claim-status');
       if (!code) { if (st) st.textContent = 'Enter a claim code first.'; return; }
       btn.disabled = true;
+      if (st) st.textContent = 'Redeeming with Nexus Hub…';
       FB.redeemClaimCode(code).then(function (res) {
         btn.disabled = false;
+        clearPendingClaimCode();
         var g = res && res.granted;
-        if (st) st.textContent = g && g.card_id ? 'Granted card #' + g.card_id + ' (' + (g.edition || 'standard') + ').' : g && g.tier ? 'Granted tier: ' + g.tier + '.' : 'Code redeemed.';
+        if (st) st.textContent = g && g.card_id ? 'Granted ' + cardNameForId(g.card_id) + ' (#' + g.card_id + ', ' + (g.edition || 'standard') + ').' : g && g.tier ? 'Granted tier: ' + g.tier + '.' : 'Code redeemed.';
         refreshCollectionPanel();
       }, function (err) {
         btn.disabled = false;
@@ -2620,6 +2689,8 @@ window.MYTHOS_TEST = {
   closePileModal: closePileModal,
   pickDeckFor: pickDeckFor,
   refreshGuestButton: refreshGuestButton,
-  newMatch: newMatch
+  newMatch: newMatch,
+  getPendingClaimCode: getPendingClaimCode,
+  maybeOpenPendingClaim: maybeOpenPendingClaim
 };
 })();
