@@ -72,6 +72,7 @@ def load_cards():
         cid = int(d["#"])
         card = {
             "id": cid,
+            "set": clean_str(d.get("Set")) or "001",
             "num": "%03d" % cid,
             "name": clean_str(d["Name"]),
             "title": clean_str(d["Title"]),
